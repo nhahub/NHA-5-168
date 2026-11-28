@@ -41,6 +41,9 @@ data:
   cleaning:
     normalize_whitespace: true
     literal_newlines: replace     # 740 bodies contain the text "\n" (backslash + n) -> a space (EDA 8)
+    html_line_breaks: replace     # 341 tickets contain <br>, <br/>, <br /> -> a space (final check before upload)
+    # Masking tokens such as <tel_num>, <acc_num>, <name>, <email> are KEPT: they carry meaning
+    # ("the customer wrote an account number") and are spread like the data (no label leak).
     min_text_chars: 10            # guard: removes 0 tickets in the current data (EDA 7.5, DEC-11)
     remove_duplicates: true       # before splitting (FR-3, risk R-6)
     duplicate_check: normalized   # compare lowercase, no punctuation, single spaces (EDA 8.3, DEC-13a)
@@ -69,16 +72,16 @@ baseline:
     min_df: 2                     # ignore terms seen in only one ticket
     max_features: 50000
     sublinear_tf: true
+  C_values: [0.1, 1.0, 10.0]       # tried for both models on validation (cheap: seconds each)
+  models_dir: models/baseline     # best model per target (git-ignored)
   logistic_regression:
-    C: 1.0
     max_iter: 1000
     class_weight_options: [null, balanced]   # try both: no weights vs balanced (DEC-8, DEC-9)
   linear_svm:
-    C: 1.0
     class_weight_options: [null, balanced]   # try both (DEC-8, DEC-9)
     calibration:                  # LinearSVC has no probabilities; calibration adds them
       method: sigmoid
-      cv: 3
+      cv: 3                       # folds are built by paraphrase family (no sister in two folds)
 
 # ---------------------------------------------------------- transformer model (FR-6)
 transformer:
@@ -100,6 +103,9 @@ evaluation:
   reference_baselines: [majority_class, most_frequent_top_k, stratified_random]   # EDA section 10
   random_baseline_runs: 100
   learning_curve_shares: [0.25, 0.5, 0.75, 1.0]   # is the data enough? (EDA 8 E)
+  calibration_bins: 10            # ECE and reliability diagram
+  slices:
+    body_short_words: 30          # body with fewer words = "short body" slice (DEC-7)
   threshold_analysis:
     start: 0.10
     stop: 0.90
