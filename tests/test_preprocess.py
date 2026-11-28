@@ -18,6 +18,11 @@ def test_clean_text_replaces_literal_newlines_and_spaces():
     assert preprocess.clean_text(raw, True, True) == "Dear Team, The server is down."
 
 
+def test_clean_text_replaces_html_breaks_and_keeps_masks():
+    raw = "Dear Support,<br><br>Call me at <tel_num>.<br/>Thanks<br />"
+    assert preprocess.clean_text(raw, True, True) == "Dear Support, Call me at <tel_num>. Thanks"
+
+
 def test_clean_text_missing_value_becomes_empty():
     assert preprocess.clean_text(float("nan"), True, True) == ""
 

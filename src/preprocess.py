@@ -27,6 +27,7 @@ import hashlib
 import json
 import logging
 import random
+import re
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +38,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 logger = logging.getLogger("preprocess")
 
 KEEP_COLUMNS = ["subject", "body", "type", "queue", "version"]
+HTML_LINE_BREAK = re.compile(r"<br\s*/?>", flags=re.IGNORECASE)   # <br>, <br/>, <br />
 
 
 # ====================================================================== config
@@ -52,18 +54,22 @@ def load_config(config_path):
 
 
 # ====================================================================== text helpers
-def clean_text(text, replace_literal_newlines, normalize_whitespace):
+def clean_text(text, replace_literal_newlines, normalize_whitespace, replace_html_breaks=True):
     """
     Input : text                     - one string (NaN allowed).
             replace_literal_newlines - True: the 2-character text "\\n" becomes a space.
             normalize_whitespace     - True: many spaces / tabs / new lines become one space.
+            replace_html_breaks      - True: <br>, <br/>, <br /> become a space.
     Output: the cleaned string ("" for NaN).
+    Masking tokens (<tel_num>, <acc_num>, <name>, <email>) are not touched.
     """
     if pd.isna(text):
         return ""
     text = str(text)
     if replace_literal_newlines:
         text = text.replace("\\n", " ")
+    if replace_html_breaks:
+        text = HTML_LINE_BREAK.sub(" ", text)
     if normalize_whitespace:
         words = text.split()
         text = " ".join(words)
@@ -124,19 +130,26 @@ def load_and_clean(config, project_root):
 
     # Step 4: clean subject and body
     replace_newlines = cleaning["literal_newlines"] == "replace"
+    replace_breaks = cleaning.get("html_line_breaks", "keep") == "replace"
     normalize_spaces = cleaning["normalize_whitespace"]
     clean_subjects = []
     clean_bodies = []
     literal_newline_rows = 0
+    html_break_rows = 0
     for position in range(len(tickets)):
+        subject_value = tickets.at[position, "subject"]
         body_value = tickets.at[position, "body"]
         if not pd.isna(body_value) and "\\n" in str(body_value):
             literal_newline_rows = literal_newline_rows + 1
-        clean_subjects.append(clean_text(tickets.at[position, "subject"], replace_newlines, normalize_spaces))
-        clean_bodies.append(clean_text(body_value, replace_newlines, normalize_spaces))
+        whole_ticket = str(subject_value) + " " + str(body_value)
+        if HTML_LINE_BREAK.search(whole_ticket):
+            html_break_rows = html_break_rows + 1
+        clean_subjects.append(clean_text(subject_value, replace_newlines, normalize_spaces, replace_breaks))
+        clean_bodies.append(clean_text(body_value, replace_newlines, normalize_spaces, replace_breaks))
     tickets["subject"] = clean_subjects
     tickets["body"] = clean_bodies
     logger.info("bodies with the literal text \\n: %d (replaced: %s)", literal_newline_rows, replace_newlines)
+    logger.info("tickets with HTML line breaks <br>: %d (replaced: %s)", html_break_rows, replace_breaks)
 
     # Step 5: joined text
     joined_texts = []
@@ -168,7 +181,8 @@ def load_and_clean(config, project_root):
     logger.info("labels checked against config: OK")
 
     return tickets, {"rows_read": int(raw.shape[0]), "rows_language": int(len(tickets) + removed_short),
-                     "literal_newline_bodies": literal_newline_rows, "removed_short": removed_short}
+                     "literal_newline_bodies": literal_newline_rows, "html_break_tickets": html_break_rows,
+                     "removed_short": removed_short}
 
 
 def remove_duplicates(tickets, enabled):
