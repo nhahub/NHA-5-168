@@ -7,8 +7,8 @@ Grid (all settings from config.yaml):
     class_weight : None, "balanced"                       (DEC-8, DEC-9)
     C            : 0.1, 1, 10
 Every run is fitted on TRAIN and scored on VALIDATION, and logged to MLflow with its
-parameters, metrics, per-class table, confusion matrix, reliability diagram, data checksums
-and the model. The best run per target (highest validation macro F1, then lowest ECE) gets
+parameters, metrics, per-class table, confusion matrix, reliability diagram and data checksums.
+Only the best run per target also logs the model (run "<target>_best_analysis"). The best run per target (highest validation macro F1, then lowest ECE) gets
 slice analysis and a learning curve, and is saved to models/baseline/<target>/.
 
 The TEST set is NOT used here. It is scored once, at the end, with:
@@ -199,7 +199,8 @@ def run_one(config, train, validation, target_name, model_name, C, class_weight,
                            "class_weight": weight_name, **config["baseline"]["tfidf"], **checksums})
         mlflow.log_metrics({f"val_{name}": value for name, value in metrics.items()})
         log_tables_and_plots(run_title, scores, confusion, reliability, metrics["ece"])
-        log_model(pipeline)
+        # The model itself is logged only for the best run of each target (see train_all):
+        # saving all 24 models took ~50 s each and they are never used.
         run_id = mlflow.active_run().info.run_id
 
     logger.info("%-60s macro_f1 %.3f  acc %.3f  top%d %.3f  ece %.3f",
@@ -335,10 +336,13 @@ def train_all(config, project_root):
 
         with mlflow.start_run(run_name=f"{target_name}_best_analysis"):
             mlflow.set_tags({"stage": "best", "target": target_name, "grid_run_id": best["run_id"]})
-            mlflow.log_params({"model": best["model"], "C": float(best["C"]),
-                               "class_weight": best["class_weight"]})
+            mlflow.log_params({"target": target_name, "model": best["model"], "C": float(best["C"]),
+                               "class_weight": best["class_weight"], **checksums})
+            mlflow.log_metrics({f"val_{name}": float(best[name])
+                                for name in ["macro_f1", "accuracy", f"top{k}_accuracy", "ece"]})
             mlflow.log_artifact(str(target_folder / "validation_slices.csv"))
             mlflow.log_artifact(str(target_folder / "learning_curve.csv"))
+            log_model(pipeline)                      # the only model logged (decision 2026-11-29)
 
     results_path = models_root / "grid_results.csv"
     results_table.to_csv(results_path, index=False)
