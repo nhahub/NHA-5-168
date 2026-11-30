@@ -27,8 +27,6 @@ import tempfile
 from pathlib import Path
 
 import joblib
-import matplotlib
-matplotlib.use("Agg")                      # draw to files, no window
 import matplotlib.pyplot as plt
 import mlflow
 import mlflow.sklearn
@@ -383,6 +381,7 @@ def main():
                         help="score the saved best models on the TEST set (run once, at the end)")
     arguments = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    plt.switch_backend("Agg")              # script: draw charts to files, no window
     project_root = preprocess.find_project_root()
     config = preprocess.load_config(arguments.config)
     setup_mlflow(config, project_root)
