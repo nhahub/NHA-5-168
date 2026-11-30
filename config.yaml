@@ -73,7 +73,17 @@ baseline:
     max_features: 50000
     sublinear_tf: true
   C_values: [0.1, 1.0, 10.0]       # tried for both models on validation (cheap: seconds each)
-  models_dir: models/baseline     # best model per target (git-ignored)
+  models_dir: models/baseline     # selected model per target (git-ignored)
+  selected:                       # approved after the grid (2026-11-30); remove a target to use the best validation macro F1
+    type: {model: logistic_regression, class_weight: balanced, C: 10.0}        # macro F1 0.823, ECE 0.037
+    department: {model: logistic_regression, class_weight: balanced, C: 1.0}   # F1 0.310 vs 0.320 at C=10, but ECE 0.056 vs 0.110:
+                                                                               # honest confidence for needs_review (BR-7)
+  oversampling_experiment:        # DEC-9: tried once (2026-11-30). General Inquiry 0.068 -> 0.038, HR 0.194 -> 0.176:
+                                  # the small departments did not gain -> NOT used; kept as a recorded experiment
+    target: department
+    model: logistic_regression
+    C: 1.0
+    class_weight: null            # oversampling replaces the class weights (not both)
   logistic_regression:
     max_iter: 1000
     class_weight_options: [null, balanced]   # try both: no weights vs balanced (DEC-8, DEC-9)
