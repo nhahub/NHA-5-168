@@ -3,8 +3,8 @@
 **Project:** AI Document Classification & Routing System  
 **Team:** Ahmed Mahmoud Mostafa Abdelkarim, Abdelrahman Mohamed Ezz  
 **Repository:** https://github.com/nhahub/NHA-5-168  
-**Version:** 1.1 (Draft)  
-**Based on:** Business Requirements Document v1.2
+**Version:** 1.2 (Draft)  
+**Based on:** Business Requirements Document v1.3
 
 ---
 
@@ -28,11 +28,20 @@ The Business Requirements Document (BRD) explains why the system is built and wh
 | ID | Decision | Reason |
 |---|---|---|
 | DEC-1 | Document type and department are predicted by **two separate models**, not one model with two outputs. The baselines follow the same rule: two classifiers on shared TF-IDF features. | Simpler to train, evaluate, and compare. Cost: the service loads two models. |
-| DEC-2 | The advanced model is **DistilBERT** only. LSTM is not built. | The project description allows "LSTM or Transformers"; time is limited to about five weeks. LSTM is listed as future work. |
+| DEC-2 | The advanced models are a **Transformer encoder built from scratch** (DEC-15) and **DistilBERT**. LSTM is not built. | Changed in v1.2 (was: DistilBERT only). A from-scratch Transformer and a pretrained one isolate the effect of pre-training (DEC-15). |
 | DEC-3 | The cloud API is protected by an **API key**. | Without it, anyone with the address could use the service and spend the cloud credits. An API key is basic protection, not full user authentication; this is a stated limitation. |
 | DEC-4 | The warm response-time target is **3 seconds** on the cloud. | Starting value; reviewed after the first deployment measurement. |
 | DEC-5 | The starting confidence threshold is **0.5**, stored in `config.yaml`. The final value comes from the threshold analysis (FR-11). | The threshold is a business decision (BRD 7.4) and needs data before it is fixed. With about ten departments, the top confidence is often below 0.5 even when correct, and model confidence may not be calibrated; the analysis will check both. |
 | DEC-6 | Experiments are tracked in a **local MLflow** during development. At the end, all runs and registered models are exported to **MLflow on SageMaker** with the mlflow-export-import tool. | Keeps development free of cloud cost while ending with one complete record on AWS. |
+| DEC-7 | A missing subject is stored as an empty string. Experiments compare plain concatenation with two segments plus subject dropout (p = 0, 0.15, 0.3); slice analysis includes body length × subject present/missing. | 16% of English tickets have no subject; the model must work without it. |
+| DEC-8 | Document type: train without class weights and with `class_weight="balanced"`; compare validation macro F1 and calibration. No oversampling. | Imbalance ratio 3.9 (EDA section 4). |
+| DEC-9 | Department: the same experiment as DEC-8. Oversampling of small departments (train only) is tried only if they come out very weak. | Imbalance ratio 20.1 (EDA section 5). |
+| DEC-10 | Split 70% / 15% / 15% (train / validation / test). | With 10% test, the smallest departments would have about 24–35 test tickets (EDA section 5). |
+| DEC-11 | `min_text_chars` stays 10 as a guard; the number of removed rows is logged. | It removes 0 tickets today; the shortest text has 18 characters (EDA section 7). |
+| DEC-12 | `max_length` stays 256 tokens, the same for training and inference. | The longest ticket has 234 DistilBERT tokens: 0% truncated (EDA section 7). |
+| DEC-13 | De-duplication compares normalized text (lowercase, no punctuation). The split is a **group split** by paraphrase family: families are built with TF-IDF cosine similarity ≥ 0.5 to the nearest neighbours (DEC-14) and Union-Find; each family goes whole to one split. | The data contains paraphrase families; a random split would leave a train sister for 59% of validation/test tickets, against 1.5% with the group split (EDA section 8, `preprocess.py`). |
+| DEC-14 | Each ticket is linked to its **3** nearest neighbours when building families. | With 1 neighbour, 4.95% of validation/test tickets kept a train sister (max similarity 0.94); with 3, 1.45% (max 0.61). |
+| DEC-15 | Three-level model comparison: **classical** (TF-IDF + Logistic Regression / Linear SVM) → **Transformer encoder built from scratch** (own BPE tokenizer, embeddings, sinusoidal positional encoding, hand-written multi-head self-attention, mean pooling; no pretrained weights) → **pretrained Transformer** (DistilBERT). | The from-scratch and pretrained models share the same architecture family, so the comparison measures what pre-training adds on a small dataset. The project description names "LSTM or pretrained Transformers"; a from-scratch Transformer covers the deep-learning-from-scratch side. |
 
 ## 2. System Context
 
@@ -57,6 +66,7 @@ The Business Requirements Document (BRD) explains why the system is built and wh
 | Storage | Holds the data splits and trained models used by the cloud. | Amazon S3 |
 | Data pipeline | Loads, filters, cleans, de-duplicates, and splits the data. | Laptop |
 | Baseline training | TF-IDF with Logistic Regression and Linear SVM. | Laptop |
+| From-scratch Transformer training | Own BPE tokenizer, token embeddings, sinusoidal positional encoding, hand-written multi-head self-attention, encoder blocks, mean pooling and a classification head, in PyTorch (DEC-15). | Laptop (CPU) |
 | Transformer training | DistilBERT fine-tuning. | Free cloud notebook (Colab). A final run on SageMaker is optional, if GPU quota and credits allow; otherwise the Colab-trained model is uploaded to S3. |
 | Experiment tracker | Records every run (DEC-6). | MLflow, local, then exported to SageMaker |
 | Model registry | Holds the selected, versioned models; the link between training and deployment. | MLflow Model Registry |
@@ -84,7 +94,7 @@ The Business Requirements Document (BRD) explains why the system is built and wh
 |---|---|---|
 | FR-1 | The system shall load the dataset from a path defined in `config.yaml`, which may be a local path or an S3 path. | BR-6, C-4 |
 | FR-2 | The system shall keep English records only, join `subject` and `body` into one `text` field, and drop the `answer` field. | BR-1, BR-2 |
-| FR-3 | The system shall clean the text, remove duplicate texts before splitting, and split the data 80% / 10% / 10% (train / validation / test), stratified by department, with a fixed random seed. | BR-5, BR-6 |
+| FR-3 | The system shall clean the text, remove duplicate texts (compared after normalization) before splitting, and split the data 70% / 15% / 15% (train / validation / test) with a group split by paraphrase family, keeping the department shares in every split, with a fixed random seed (DEC-10, DEC-13). | BR-5, BR-6 |
 | FR-4 | The system shall save the three splits and record their row counts and a checksum, so that every model is trained and tested on identical data. | BR-5, BR-6 |
 
 ### 3.2 Training
@@ -92,6 +102,7 @@ The Business Requirements Document (BRD) explains why the system is built and wh
 | ID | Requirement | Traces to |
 |---|---|---|
 | FR-5 | The system shall train TF-IDF + Logistic Regression and TF-IDF + Linear SVM for each target (document type and department). | BR-5 |
+| FR-6A | The system shall train a Transformer encoder built from scratch (own BPE tokenizer trained on the training split only, no pretrained weights) for each target (DEC-15). | BR-5 |
 | FR-6 | The system shall fine-tune DistilBERT for each target. | BR-5 |
 | FR-7 | All settings (model names, hyperparameters, paths, random seed, threshold) shall be read from `config.yaml` and not written in the code. | BR-6 |
 
@@ -99,7 +110,7 @@ The Business Requirements Document (BRD) explains why the system is built and wh
 
 | ID | Requirement | Traces to |
 |---|---|---|
-| FR-8 | The system shall compute, on the test set, accuracy, macro F1, top-3 accuracy, per-class precision, recall and F1, and a confusion matrix, and shall compare them with the majority-class baseline and the most-frequent top-3 baseline. | BR-5 |
+| FR-8 | The system shall compute, on the test set, accuracy, macro F1, top-3 accuracy, per-class precision, recall and F1, and a confusion matrix, and shall compare them with the majority-class, most-frequent top-3 and stratified random baselines. | BR-5 |
 | FR-9 | Every training run shall be logged to MLflow with its parameters, metrics, data checksum, and trained model. | BR-6 |
 | FR-10 | The selected model for each target shall be registered in the MLflow Model Registry with a version number. | BR-5, BR-6 |
 | FR-11 | The system shall report, on the validation set, the accuracy of auto-routed documents and the share of documents auto-routed, for a range of thresholds. | BR-7 |
@@ -171,12 +182,12 @@ Values above are illustrative.
 |---|---|---|---|
 | NFR-1 | Performance | Warm requests shall be answered quickly. Cold-start time shall be measured and reported separately. | p95 of warm requests ≤ 3 s on the cloud and ≤ 1 s locally. |
 | NFR-2 | Model quality | Models shall beat the reference baselines. | Macro F1 above the majority-class baseline; top-3 accuracy above the most-frequent top-3 baseline. |
-| NFR-3 | Reproducibility | Rerunning training from the repository shall reproduce the recorded results. | Identical metrics for the baselines; difference ≤ 1 percentage point for DistilBERT. |
+| NFR-3 | Reproducibility | Rerunning training from the repository shall reproduce the recorded results. | Identical metrics for the baselines; difference ≤ 1 percentage point for DistilBERT and the from-scratch Transformer. |
 | NFR-4 | Cost | The solution shall stay inside the free cloud credits. | Budget alert at USD 10; endpoint deleted after the demo. |
 | NFR-5 | Security | No secrets in the repository; least-privilege IAM roles; HTTPS only; request throttling on API Gateway. | Repository check and AWS settings review. |
 | NFR-6 | Privacy | Document text shall not be stored in logs. | Inspection of CloudWatch logs. |
 | NFR-7 | Portability | The same `predict()` shall run locally, in FastAPI, and on SageMaker. Switching between local and S3 storage shall need only a configuration change. | The same request gives the same response in both environments. |
-| NFR-8 | Resources | Baselines shall train on the development laptop (16 GB RAM, CPU only). DistilBERT shall train within one free Colab session. | Training time recorded in MLflow. |
+| NFR-8 | Resources | Baselines shall train on the development laptop (16 GB RAM, CPU only). The from-scratch Transformer shall train on the laptop CPU. DistilBERT shall train within one free Colab session. | Training time recorded in MLflow. |
 | NFR-9 | Maintainability | Code shall be organized in `src/` modules, follow PEP 8, and be runnable from the README instructions by either team member. | Code review on every pull request. |
 | NFR-10 | Testability | Unit tests shall cover preprocessing, `predict()`, and input validation. | All tests pass before every merge to `main`. |
 | NFR-11 | Availability | The service shall be available during the demonstration. No uptime guarantee is given beyond it. | Successful live demo. |
@@ -190,7 +201,7 @@ Values above are illustrative.
 | BR-2 Top-3 departments with confidence | FR-2, FR-12 |
 | BR-3 Fast response | FR-17, NFR-1 |
 | BR-4 Available through a web address | FR-15, FR-16, FR-18 |
-| BR-5 Compare baseline and advanced model | FR-3 – FR-6, FR-8, FR-10, NFR-2 |
+| BR-5 Compare classical, from-scratch and pretrained models | FR-3 – FR-6A, FR-8, FR-10, NFR-2 |
 | BR-6 Experiments recorded and reproducible | FR-1, FR-3, FR-4, FR-7, FR-9, FR-10, NFR-3 |
 | BR-7 Flag low confidence for review | FR-11, FR-12, FR-13, FR-17 |
 | C-1 Dataset license | NFR-12 |
@@ -217,7 +228,7 @@ Values above are illustrative.
 
 | ID | Point | When it is closed |
 |---|---|---|
-| OP-1 | Final department list, and whether overlapping departments are merged. | After data exploration (week 1). |
+| OP-1 | Final department list, and whether overlapping departments are merged. | After the baseline confusion matrix: the EDA and the baseline show a group of five departments (Technical, Product, Customer Service, IT, Returns) that are confused with each other. |
 | OP-2 | Final confidence threshold. | After the threshold analysis (FR-11, week 3). |
 | OP-3 | Final response-time target. | After the first deployment test (week 4). |
 | OP-4 | SageMaker Serverless memory and size limits for two DistilBERT models. | Checked in the design document. |
@@ -225,7 +236,7 @@ Values above are illustrative.
 
 ## 9. Future Work
 
-- LSTM model as a third comparison point (DEC-2).
+- Masked-language-model pre-training of the from-scratch Transformer on the tickets, to measure pre-training on in-domain data only (DEC-15).
 - Single model with two outputs for type and department (DEC-1).
 - Urgency prediction from the `priority` field.
 - Arabic support.
@@ -243,3 +254,4 @@ Values above are illustrative.
 |---|---|
 | 1.0 | First draft, based on BRD v1.2 and decisions DEC-1 to DEC-5. |
 | 1.1 | Review of Sections 1 and 2: audience added; all requirements mandatory (BR-7 as Must); DEC-1, DEC-3, DEC-5 clarified; DEC-6 (MLflow) added; context diagram added; components completed (configuration, data source, S3, model registry, endpoint); SageMaker training made optional; `predict()` location corrected; actors expanded; local logging added to FR-17; OP-5 added. |
+| 1.2 | DEC-2 changed and DEC-15 added: a Transformer built from scratch is added between the baseline and DistilBERT (component, FR-6A, NFR-3, NFR-8, traceability). EDA decisions DEC-7 to DEC-13 added; FR-3 updated to the 70/15/15 group split; FR-8 adds the stratified random baseline; OP-1 updated; LSTM removed from future work. |

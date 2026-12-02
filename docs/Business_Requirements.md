@@ -3,7 +3,7 @@
 **Project:** AI Document Classification & Routing System  
 **Team:** Ahmed Mahmoud Mostafa Abdelkarim, Abdelrahman Mohamed Ezz  
 **Repository:** https://github.com/nhahub/NHA-5-168  
-**Version:** 1.2 (Draft)
+**Version:** 1.3 (Draft)
 
 ---
 
@@ -174,7 +174,7 @@ Note: "without human intervention" is read as removing manual sorting. A person 
 | BR-2 | The system shall return the three most likely departments, each with a confidence score. | BO-2, BO-3, BO-4 | Must | A test document returns three ordered departments with scores. |
 | BR-3 | The system shall return its recommendation within a few seconds. | BO-1 | Must | Response time is measured on the deployed service and reported; the exact limit is set after the first deployment test. The first request after an idle period is slower on a serverless service and is reported separately. |
 | BR-4 | The system shall be available through a web address on AWS so that any application can use it. | BO-1 | Must | A request sent to the public address returns a result during the demo. |
-| BR-5 | The team shall compare a classical baseline with a pretrained language model on the same data and justify the final choice with measured results. | BO-5 | Must | The report contains a comparison table and a reasoned choice. |
+| BR-5 | The team shall compare a classical baseline, a deep learning model built from scratch and a pretrained language model on the same data, and justify the final choice with measured results. | BO-5 | Must | The report contains a comparison table of the three models and a reasoned choice. |
 | BR-6 | All experiments shall be recorded so that results can be reproduced and compared. | BO-5 | Must | Every reported number matches a recorded MLflow run. |
 | BR-7 | Low-confidence results shall be flagged for human review. | BO-3, BO-4 | Should | Results below the threshold carry a review flag; the threshold is chosen as described in Section 7.4. |
 
@@ -313,3 +313,4 @@ After this document is approved, the next steps in the workflow are:
 | 1.0 | First draft. |
 | 1.1 | Objectives, scope, stakeholders, requirements, and later sections expanded; alignment table added. |
 | 1.2 | Third baseline for top-3 accuracy; success criterion for BO-3; confidence-threshold section; cloud budget moved from requirements to constraints; urgency and personal data added to out of scope; glossary and approval added. |
+| 1.3 | BR-5 extended to three models: classical baseline, deep learning model built from scratch, pretrained language model. |
