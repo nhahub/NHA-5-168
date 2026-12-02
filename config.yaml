@@ -149,9 +149,12 @@ logging:
 
 # ---------------------------------------------------------- AWS (week 4, deployment phase)
 aws:
-  region: us-east-1
-  s3_bucket: null                 # set when the bucket is created
-  s3_prefix: document-routing
+  region: eu-north-1              # the free plan allows this region only
+  s3_bucket: nha-5-168-document-routing   # private, Block Public Access on (data is CC BY-NC 4.0)
+  s3_prefix: document-routing     # model artifacts (deployment phase)
+  s3_data:                        # used by src/s3_data.py; keys stay in .env (NFR-5)
+    raw_prefix: data/raw
+    processed_prefix: data/processed/v1   # never overwritten: a new split goes to v2 (BR-5)
   endpoint:
     name: document-routing-endpoint
     memory_size_mb: 3072          # serverless memory; maximum allowed is 6144
