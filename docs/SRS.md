@@ -3,7 +3,7 @@
 **Project:** AI Document Classification & Routing System  
 **Team:** Ahmed Mahmoud Mostafa Abdelkarim, Abdelrahman Mohamed Ezz  
 **Repository:** https://github.com/nhahub/NHA-5-168  
-**Version:** 1.2 (Draft)  
+**Version:** 1.3 (Draft)  
 **Based on:** Business Requirements Document v1.3
 
 ---
@@ -34,14 +34,16 @@ The Business Requirements Document (BRD) explains why the system is built and wh
 | DEC-5 | The starting confidence threshold is **0.5**, stored in `config.yaml`. The final value comes from the threshold analysis (FR-11). | The threshold is a business decision (BRD 7.4) and needs data before it is fixed. With about ten departments, the top confidence is often below 0.5 even when correct, and model confidence may not be calibrated; the analysis will check both. |
 | DEC-6 | Experiments are tracked in a **local MLflow** during development. At the end, all runs and registered models are exported to **MLflow on SageMaker** with the mlflow-export-import tool. | Keeps development free of cloud cost while ending with one complete record on AWS. |
 | DEC-7 | A missing subject is stored as an empty string. Experiments compare plain concatenation with two segments plus subject dropout (p = 0, 0.15, 0.3); slice analysis includes body length × subject present/missing. | 16% of English tickets have no subject; the model must work without it. |
-| DEC-8 | Document type: train without class weights and with `class_weight="balanced"`; compare validation macro F1 and calibration. No oversampling. | Imbalance ratio 3.9 (EDA section 4). |
-| DEC-9 | Department: the same experiment as DEC-8. Oversampling of small departments (train only) is tried only if they come out very weak. | Imbalance ratio 20.1 (EDA section 5). |
+| DEC-8 | Document type: train without class weights and with `class_weight="balanced"`; compare validation macro F1 and calibration. No oversampling. **Result:** balanced weights for both targets (best macro F1 for the type, and the small departments are found more often). | Imbalance ratio 3.9 (EDA section 4). |
+| DEC-9 | Department: the same experiment as DEC-8. Oversampling of small departments (train only) is tried only if they come out very weak. **Result:** tried once (train 11,448 → 33,140 rows); General Inquiry F1 0.068 → 0.038 and Human Resources 0.194 → 0.176, so it is **not used**; the run stays in MLflow. | Imbalance ratio 20.1 (EDA section 5). |
 | DEC-10 | Split 70% / 15% / 15% (train / validation / test). | With 10% test, the smallest departments would have about 24–35 test tickets (EDA section 5). |
 | DEC-11 | `min_text_chars` stays 10 as a guard; the number of removed rows is logged. | It removes 0 tickets today; the shortest text has 18 characters (EDA section 7). |
 | DEC-12 | `max_length` stays 256 tokens, the same for training and inference. | The longest ticket has 234 DistilBERT tokens: 0% truncated (EDA section 7). |
 | DEC-13 | De-duplication compares normalized text (lowercase, no punctuation). The split is a **group split** by paraphrase family: families are built with TF-IDF cosine similarity ≥ 0.5 to the nearest neighbours (DEC-14) and Union-Find; each family goes whole to one split. | The data contains paraphrase families; a random split would leave a train sister for 59% of validation/test tickets, against 1.5% with the group split (EDA section 8, `preprocess.py`). |
 | DEC-14 | Each ticket is linked to its **3** nearest neighbours when building families. | With 1 neighbour, 4.95% of validation/test tickets kept a train sister (max similarity 0.94); with 3, 1.45% (max 0.61). |
 | DEC-15 | Three-level model comparison: **classical** (TF-IDF + Logistic Regression / Linear SVM) → **Transformer encoder built from scratch** (own BPE tokenizer, embeddings, sinusoidal positional encoding, hand-written multi-head self-attention, mean pooling; no pretrained weights) → **pretrained Transformer** (DistilBERT). | The from-scratch and pretrained models share the same architecture family, so the comparison measures what pre-training adds on a small dataset. The project description names "LSTM or pretrained Transformers"; a from-scratch Transformer covers the deep-learning-from-scratch side. |
+| DEC-16 | Selected baselines: type = TF-IDF + Logistic Regression, balanced, C = 10; department = TF-IDF + Logistic Regression, balanced, **C = 1** (not C = 10, which has a 0.01 higher validation macro F1). Stored in `config.yaml` (`baseline.selected`). Official test: type macro F1 0.804, ECE 0.059; department macro F1 0.305, top-3 0.690, ECE 0.062. These are the floor for BR-5. | At confidence ≥ 0.5, C = 10 routes 36% of validation tickets automatically with 53% accuracy (ECE 0.110); C = 1 routes 8% with 91% accuracy (ECE 0.056). The needs_review rule (BR-7) needs honest confidence (`reports/Baseline_Report.md`). |
+| DEC-17 | The raw file and the splits are stored in the private S3 bucket `nha-5-168-document-routing` (region eu-north-1): `data/raw/` and `data/processed/v1/`. A stored version is never overwritten; a new split goes to a new prefix (`v2`). Files carry their SHA-256 and are checked on download (`src/s3_data.py`). AWS keys are kept only in `.env`. | Every model is compared on the same test set (BR-5); the team gets identical data without re-running the pipeline; the data licence (CC BY-NC 4.0) forbids public sharing (NFR-5). |
 
 ## 2. System Context
 
@@ -63,7 +65,7 @@ The Business Requirements Document (BRD) explains why the system is built and wh
 |---|---|---|
 | Configuration (`config.yaml`) | Holds all paths, model settings, random seed, and threshold. | Repository |
 | Data source | Public support-ticket dataset (external system). | Hugging Face |
-| Storage | Holds the data splits and trained models used by the cloud. | Amazon S3 |
+| Storage | Holds the raw data, the data splits (`data/processed/v1`, never overwritten) and the trained models used by the cloud (DEC-17). | Amazon S3, private bucket, eu-north-1 |
 | Data pipeline | Loads, filters, cleans, de-duplicates, and splits the data. | Laptop |
 | Baseline training | TF-IDF with Logistic Regression and Linear SVM. | Laptop |
 | From-scratch Transformer training | Own BPE tokenizer, token embeddings, sinusoidal positional encoding, hand-written multi-head self-attention, encoder blocks, mean pooling and a classification head, in PyTorch (DEC-15). | Laptop (CPU) |
@@ -228,7 +230,7 @@ Values above are illustrative.
 
 | ID | Point | When it is closed |
 |---|---|---|
-| OP-1 | Final department list, and whether overlapping departments are merged. | After the baseline confusion matrix: the EDA and the baseline show a group of five departments (Technical, Product, Customer Service, IT, Returns) that are confused with each other. |
+| OP-1 | Final department list, and whether overlapping departments are merged. | **Closed (v1.3):** keep the 10 departments as the product; the merged "group of five" (Technical, Product, Customer Service, IT, Returns: 68% of department test errors) is reported as an extra variant (test accuracy 0.794, macro F1 0.416). |
 | OP-2 | Final confidence threshold. | After the threshold analysis (FR-11, week 3). |
 | OP-3 | Final response-time target. | After the first deployment test (week 4). |
 | OP-4 | SageMaker Serverless memory and size limits for two DistilBERT models. | Checked in the design document. |
@@ -255,3 +257,4 @@ Values above are illustrative.
 | 1.0 | First draft, based on BRD v1.2 and decisions DEC-1 to DEC-5. |
 | 1.1 | Review of Sections 1 and 2: audience added; all requirements mandatory (BR-7 as Must); DEC-1, DEC-3, DEC-5 clarified; DEC-6 (MLflow) added; context diagram added; components completed (configuration, data source, S3, model registry, endpoint); SageMaker training made optional; `predict()` location corrected; actors expanded; local logging added to FR-17; OP-5 added. |
 | 1.2 | DEC-2 changed and DEC-15 added: a Transformer built from scratch is added between the baseline and DistilBERT (component, FR-6A, NFR-3, NFR-8, traceability). EDA decisions DEC-7 to DEC-13 added; FR-3 updated to the 70/15/15 group split; FR-8 adds the stratified random baseline; OP-1 updated; LSTM removed from future work. |
+| 1.3 | Baseline phase closed: DEC-8 and DEC-9 results added (balanced weights; oversampling not used); DEC-16 selected baselines and official test results; DEC-17 data storage on S3; Storage component updated; OP-1 closed. |
