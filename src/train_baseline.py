@@ -27,8 +27,6 @@ import tempfile
 from pathlib import Path
 
 import joblib
-import matplotlib
-matplotlib.use("Agg")                      # draw to files, no window
 import matplotlib.pyplot as plt
 import mlflow
 import mlflow.sklearn
@@ -259,6 +257,80 @@ def learning_curve(config, train, validation, target_name, model_name, C, class_
     return pd.DataFrame(rows)
 
 
+# ====================================================================== selection and oversampling
+def choose_model(config, results_table, target_name):
+    """
+    The model kept for a target: the one written in config baseline.selected (a team decision,
+    e.g. better calibration), or, if the target is not there, the highest validation macro F1
+    (ties: lowest ECE). Returns the grid row plus a "selection" note.
+    """
+    target_rows = results_table[results_table["target"] == target_name]
+    selected = config["baseline"].get("selected", {}).get(target_name)
+    if selected is None:
+        best = target_rows.sort_values(["macro_f1", "ece"], ascending=[False, True]).iloc[0].copy()
+        best["selection"] = "best validation macro F1"
+        return best
+    weight_name = "balanced" if selected["class_weight"] == "balanced" else "none"
+    match = target_rows[(target_rows["model"] == selected["model"])
+                        & (target_rows["class_weight"] == weight_name)
+                        & (target_rows["C"] == float(selected["C"]))]
+    if len(match) != 1:
+        raise ValueError(f"config baseline.selected.{target_name} does not match one grid run: {selected}")
+    best = match.iloc[0].copy()
+    best["selection"] = "config baseline.selected"
+    return best
+
+
+def oversample_train(train, label_column, random_seed):
+    """
+    Random oversampling (DEC-9): repeat tickets of every class (drawn with the seed) until each
+    class has as many tickets as the largest one. Train only; validation and test are untouched.
+    Whole families are not needed here: copies stay inside train, so no leakage.
+    """
+    random_generator = random.Random(random_seed)
+    counts = train[label_column].value_counts()
+    largest = int(counts.max())
+    pieces = [train]
+    for class_name in counts.index:
+        class_rows = list(train.index[train[label_column] == class_name])
+        missing = largest - len(class_rows)
+        extra_rows = []
+        for _ in range(missing):
+            extra_rows.append(random_generator.choice(class_rows))
+        if len(extra_rows) > 0:
+            pieces.append(train.loc[extra_rows])
+    return pd.concat(pieces).reset_index(drop=True)
+
+
+def oversampling_experiment(config, train, validation, checksums):
+    """One run that closes DEC-9: oversampled train, no class weights, scored on validation."""
+    settings = config["baseline"].get("oversampling_experiment")
+    if settings is None:
+        return None
+    target_name = settings["target"]
+    label_column, classes = target_setup(config, target_name)
+    k = config["evaluation"]["top_k"]
+    bins = config["evaluation"]["calibration_bins"]
+    oversampled = oversample_train(train, label_column, config["project"]["random_seed"])
+    pipeline = build_pipeline(config, settings["model"], float(settings["C"]), settings["class_weight"],
+                              list(oversampled["family_id"]))
+    pipeline.fit(list(oversampled["text"]), list(oversampled[label_column]))
+    probabilities = probabilities_in_class_order(pipeline, list(validation["text"]), classes)
+    metrics, scores, confusion, reliability, _ = evaluate.evaluate_predictions(
+        list(validation[label_column]), probabilities, classes, k, bins)
+    run_title = f"{target_name} | {settings['model']} | oversampled | C={settings['C']}"
+    with mlflow.start_run(run_name=f"{target_name}_oversampling"):
+        mlflow.set_tags({"stage": "oversampling", "target": target_name})
+        mlflow.log_params({"target": target_name, "model": settings["model"], "C": float(settings["C"]),
+                           "class_weight": "none", "oversampling": "random to largest class",
+                           "train_rows_after": len(oversampled), **checksums})
+        mlflow.log_metrics({f"val_{name}": value for name, value in metrics.items()})
+        log_tables_and_plots(run_title, scores, confusion, reliability, metrics["ece"])
+    logger.info("OVERSAMPLING %s: train %d -> %d rows | macro_f1 %.3f acc %.3f ece %.3f",
+                target_name, len(train), len(oversampled), metrics["macro_f1"], metrics["accuracy"], metrics["ece"])
+    return metrics
+
+
 # ====================================================================== main flows
 def setup_mlflow(config, project_root):
     """Local MLflow (DEC-6): sqlite file + artifact folder in the project root."""
@@ -304,15 +376,17 @@ def train_all(config, project_root):
                     results.append(row)
     results_table = pd.DataFrame(results)
 
-    # Best per target, then slices, learning curve and saved model
+    # DEC-9: one oversampling run
+    oversampling_experiment(config, train, validation, checksums)
+
+    # Selected model per target, then slices, learning curve and saved model
     models_root = project_root / config["baseline"]["models_dir"]
     for target_name in TARGET_NAMES:
         label_column, classes = target_setup(config, target_name)
-        target_rows = results_table[results_table["target"] == target_name]
-        best = target_rows.sort_values(["macro_f1", "ece"], ascending=[False, True]).iloc[0]
+        best = choose_model(config, results_table, target_name)
         class_weight = "balanced" if best["class_weight"] == "balanced" else None
-        logger.info("BEST %-10s %s weights=%s C=%s macro_f1 %.3f", target_name, best["model"],
-                    best["class_weight"], best["C"], best["macro_f1"])
+        logger.info("SELECTED %-10s %s weights=%s C=%s macro_f1 %.3f ece %.3f (%s)", target_name, best["model"],
+                    best["class_weight"], best["C"], best["macro_f1"], best["ece"], best["selection"])
 
         pipeline = build_pipeline(config, best["model"], float(best["C"]), class_weight,
                                   list(train["family_id"]))
@@ -329,13 +403,15 @@ def train_all(config, project_root):
         joblib.dump(pipeline, target_folder / "pipeline.joblib")
         with open(target_folder / "best_config.json", "w", encoding="utf-8") as config_file:
             json.dump({"model": best["model"], "C": float(best["C"]), "class_weight": best["class_weight"],
+                       "selection": best["selection"],
                        "classes": classes, "label_column": label_column, "grid_run_id": best["run_id"],
                        **checksums}, config_file, indent=2)
         slices.to_csv(target_folder / "validation_slices.csv", index=False)
         curve.to_csv(target_folder / "learning_curve.csv", index=False)
 
         with mlflow.start_run(run_name=f"{target_name}_best_analysis"):
-            mlflow.set_tags({"stage": "best", "target": target_name, "grid_run_id": best["run_id"]})
+            mlflow.set_tags({"stage": "best", "target": target_name, "grid_run_id": best["run_id"],
+                             "selection": best["selection"]})
             mlflow.log_params({"target": target_name, "model": best["model"], "C": float(best["C"]),
                                "class_weight": best["class_weight"], **checksums})
             mlflow.log_metrics({f"val_{name}": float(best[name])
@@ -383,6 +459,7 @@ def main():
                         help="score the saved best models on the TEST set (run once, at the end)")
     arguments = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    plt.switch_backend("Agg")              # script: draw charts to files, no window
     project_root = preprocess.find_project_root()
     config = preprocess.load_config(arguments.config)
     setup_mlflow(config, project_root)
