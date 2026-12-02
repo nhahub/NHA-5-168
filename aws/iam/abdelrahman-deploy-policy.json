@@ -1,0 +1,114 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SageMakerProjectResources",
+      "Effect": "Allow",
+      "Action": [
+        "sagemaker:CreateModel",
+        "sagemaker:DescribeModel",
+        "sagemaker:DeleteModel",
+        "sagemaker:CreateEndpointConfig",
+        "sagemaker:DescribeEndpointConfig",
+        "sagemaker:DeleteEndpointConfig",
+        "sagemaker:CreateEndpoint",
+        "sagemaker:DescribeEndpoint",
+        "sagemaker:UpdateEndpoint",
+        "sagemaker:DeleteEndpoint",
+        "sagemaker:InvokeEndpoint",
+        "sagemaker:AddTags",
+        "sagemaker:ListTags"
+      ],
+      "Resource": [
+        "arn:aws:sagemaker:eu-north-1:ACCOUNT_ID:model/nha-5-168-*",
+        "arn:aws:sagemaker:eu-north-1:ACCOUNT_ID:endpoint-config/nha-5-168-*",
+        "arn:aws:sagemaker:eu-north-1:ACCOUNT_ID:endpoint/nha-5-168-*"
+      ]
+    },
+    {
+      "Sid": "SageMakerList",
+      "Effect": "Allow",
+      "Action": [
+        "sagemaker:ListEndpoints",
+        "sagemaker:ListModels",
+        "sagemaker:ListEndpointConfigs"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PassOnlyProjectRoles",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::ACCOUNT_ID:role/nha-5-168-sagemaker-exec",
+        "arn:aws:iam::ACCOUNT_ID:role/nha-5-168-lambda-exec"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": [
+            "sagemaker.amazonaws.com",
+            "lambda.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "LambdaProjectFunctions",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:DeleteFunction",
+        "lambda:InvokeFunction",
+        "lambda:AddPermission",
+        "lambda:RemovePermission",
+        "lambda:GetPolicy"
+      ],
+      "Resource": "arn:aws:lambda:eu-north-1:ACCOUNT_ID:function:nha-5-168-*"
+    },
+    {
+      "Sid": "ApiGatewayRestApisKeysUsagePlans",
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:GET",
+        "apigateway:POST",
+        "apigateway:PUT",
+        "apigateway:PATCH",
+        "apigateway:DELETE"
+      ],
+      "Resource": [
+        "arn:aws:apigateway:eu-north-1::/restapis",
+        "arn:aws:apigateway:eu-north-1::/restapis/*",
+        "arn:aws:apigateway:eu-north-1::/apikeys",
+        "arn:aws:apigateway:eu-north-1::/apikeys/*",
+        "arn:aws:apigateway:eu-north-1::/usageplans",
+        "arn:aws:apigateway:eu-north-1::/usageplans/*",
+        "arn:aws:apigateway:eu-north-1::/tags/*"
+      ]
+    },
+    {
+      "Sid": "ReadProjectLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DescribeLogStreams",
+        "logs:GetLogEvents",
+        "logs:FilterLogEvents"
+      ],
+      "Resource": [
+        "arn:aws:logs:eu-north-1:ACCOUNT_ID:log-group:/aws/sagemaker/Endpoints/nha-5-168-*",
+        "arn:aws:logs:eu-north-1:ACCOUNT_ID:log-group:/aws/sagemaker/Endpoints/nha-5-168-*:*",
+        "arn:aws:logs:eu-north-1:ACCOUNT_ID:log-group:/aws/lambda/nha-5-168-*",
+        "arn:aws:logs:eu-north-1:ACCOUNT_ID:log-group:/aws/lambda/nha-5-168-*:*"
+      ]
+    },
+    {
+      "Sid": "ListLogGroups",
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*"
+    }
+  ]
+}

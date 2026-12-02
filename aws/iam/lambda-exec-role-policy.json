@@ -1,0 +1,24 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CallProjectEndpoint",
+      "Effect": "Allow",
+      "Action": "sagemaker:InvokeEndpoint",
+      "Resource": "arn:aws:sagemaker:eu-north-1:ACCOUNT_ID:endpoint/nha-5-168-*"
+    },
+    {
+      "Sid": "LambdaLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": [
+        "arn:aws:logs:eu-north-1:ACCOUNT_ID:log-group:/aws/lambda/nha-5-168-*",
+        "arn:aws:logs:eu-north-1:ACCOUNT_ID:log-group:/aws/lambda/nha-5-168-*:*"
+      ]
+    }
+  ]
+}
