@@ -73,7 +73,7 @@ def test_inference_gives_the_same_answer_as_predict(tmp_path):
     archive_path = package_model.build_archive(members, tmp_path / "model.tar.gz")
     model_dir = tmp_path / "model"
     with tarfile.open(archive_path) as archive:
-        archive.extractall(model_dir)
+        archive.extractall(model_dir, filter="data")
 
     model = inference.model_fn(str(model_dir))
     request = json.dumps({"subject": "Invoice charged twice", "body": "My card was charged twice this month."})
