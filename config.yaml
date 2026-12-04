@@ -126,6 +126,9 @@ inference:
   top_k: 3
   review_threshold: 0.5           # DEC-5: starting value, final value from threshold analysis
   max_length: 256                 # must match transformer.max_length
+  model:                          # the model behind predict(); changing it needs no code change (NFR-7)
+    kind: baseline                # baseline | scratch_transformer | distilbert (later)
+    version: baseline-v1          # returned as model_version (FR-12)
 
 # ---------------------------------------------------------- experiment tracking (FR-9, FR-10, DEC-6)
 mlflow:
@@ -156,7 +159,13 @@ aws:
     raw_prefix: data/raw
     processed_prefix: data/processed/v1   # never overwritten: a new split goes to v2 (BR-5)
   endpoint:
-    name: document-routing-endpoint
-    memory_size_mb: 3072          # serverless memory; maximum allowed is 6144
+    name: nha-5-168-endpoint      # IAM allows only names that start with nha-5-168- (aws/iam/)
+    memory_size_mb: 2048          # baseline models are ~8 MB; raise for DistilBERT (max 6144)
     max_concurrency: 2
+  serving:                        # used by aws/package_model.py and aws/deploy_endpoint.py
+    model_prefix: models          # s3://<bucket>/models/<inference.model.version>/model.tar.gz
+    sagemaker_role: nha-5-168-sagemaker-exec
+    image_registry_account: "662702820516"   # AWS-owned registry of the prebuilt containers in eu-north-1
+    image_repository: sagemaker-scikit-learn
+    image_tag: 1.9-0-cpu-py3      # scikit-learn 1.9 container; code/requirements.txt pins the exact version
   budget_alert_usd: 10            # NFR-4
