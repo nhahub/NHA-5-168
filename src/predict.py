@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preprocess                          # noqa: E402  (clean_text, build_joined_text, load_config)
+import validation                          # noqa: E402  (validate_input, FR-14)
 
 logger = logging.getLogger("predict")
 
@@ -83,20 +84,7 @@ def load_predictor(config, project_root):
 
 
 # ====================================================================== 2. input
-def validate_input(subject, body):
-    """
-    FR-14: body must be text with at least one non-space character; subject may be empty or None.
-    Returns (subject, body) as strings. Raises ValueError with a clear message otherwise.
-    """
-    if not isinstance(body, str):
-        raise ValueError("body must be text.")
-    if body.strip() == "":
-        raise ValueError("body is empty: send the text of the ticket.")
-    if subject is None:
-        subject = ""
-    if not isinstance(subject, str):
-        raise ValueError("subject must be text (or empty).")
-    return subject, body
+validate_input = validation.validate_input     # FR-14 rules live in src/validation.py (shared with Lambda)
 
 
 def build_model_text(subject, body, config):

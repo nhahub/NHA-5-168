@@ -128,7 +128,7 @@ inference:
   max_length: 256                 # must match transformer.max_length
   model:                          # the model behind predict(); changing it needs no code change (NFR-7)
     kind: baseline                # baseline | scratch_transformer | distilbert (later)
-    version: baseline-v1          # returned as model_version (FR-12)
+    version: baseline-v2          # returned as model_version (FR-12); same baseline models as v1, package adds validation.py
 
 # ---------------------------------------------------------- experiment tracking (FR-9, FR-10, DEC-6)
 mlflow:

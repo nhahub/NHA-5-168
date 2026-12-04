@@ -38,7 +38,7 @@ def test_archive_is_reproducible_and_holds_the_expected_files(tmp_path):
     with tarfile.open(first) as archive:
         names = sorted(archive.getnames())
     assert names == sorted([
-        "code/inference.py", "code/predict.py", "code/preprocess.py", "code/requirements.txt",
+        "code/inference.py", "code/predict.py", "code/preprocess.py", "code/requirements.txt", "code/validation.py",
         "config.yaml", "department/best_config.json", "department/pipeline.joblib",
         "type/best_config.json", "type/pipeline.joblib",
     ])

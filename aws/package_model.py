@@ -69,6 +69,7 @@ def archive_members(config):
     members.append(("code/inference.py", (PROJECT_ROOT / "aws" / "inference.py").read_bytes()))
     members.append(("code/predict.py", (PROJECT_ROOT / "src" / "predict.py").read_bytes()))
     members.append(("code/preprocess.py", (PROJECT_ROOT / "src" / "preprocess.py").read_bytes()))
+    members.append(("code/validation.py", (PROJECT_ROOT / "src" / "validation.py").read_bytes()))
     members.append(("code/requirements.txt", requirements_text().encode("utf-8")))
     return members
 

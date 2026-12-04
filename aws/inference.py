@@ -4,7 +4,8 @@ no prediction logic lives here, so the cloud answers exactly like the laptop (NF
 
 Inside model.tar.gz:
     type/pipeline.joblib, department/pipeline.joblib, config.yaml
-    code/inference.py (this file), code/predict.py, code/preprocess.py, code/requirements.txt
+    code/inference.py (this file), code/predict.py, code/preprocess.py, code/validation.py,
+    code/requirements.txt
 
 SageMaker calls, in order: model_fn once at cold start, then input_fn -> predict_fn -> output_fn
 for every request.
