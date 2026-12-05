@@ -93,6 +93,26 @@ baseline:
       method: sigmoid
       cv: 3                       # folds are built by paraphrase family (no sister in two folds)
 
+# ---------------------------------------------------------- Transformer built from scratch (FR-6A, DEC-15)
+scratch_transformer:
+  models_dir: models/scratch_transformer   # git-ignored
+  tokenizer:
+    file: tokenizer.json
+    vocab_size: 8000              # trained on the train split only
+    min_pair_frequency: 2         # a pair seen once is not merged
+    lowercase: true               # like TF-IDF; "Billing" and "billing" share tokens
+    special_tokens: ["[PAD]", "[UNK]", "[CLS]", "[SEP]"]   # [PAD] = id 0, [UNK] = id 1
+    masking_tokens: ["<tel_num>", "<acc_num>", "<name>", "<email>"]   # never split
+  model:
+    max_length: 256               # same as DEC-12
+    d_model: 128
+    heads: 4
+    layers: 2
+    feed_forward: 256
+    dropout: 0.1
+    layer_norm: pre               # Pre-LN: steadier when training from scratch
+    pooling: mean                 # mean over real tokens (padding excluded)
+
 # ---------------------------------------------------------- transformer model (FR-6)
 transformer:
   model_name: distilbert-base-uncased
