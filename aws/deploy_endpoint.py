@@ -46,7 +46,9 @@ def deployment_names(config, account_id):
     serving = aws_config["serving"]
     region = aws_config["region"]
     version = config["inference"]["model"]["version"]
-    model_name = "nha-5-168-" + version
+    # The model files are named by version; the SageMaker model also carries a revision,
+    # because changing its settings (e.g. Environment) needs a new SageMaker model name.
+    model_name = "nha-5-168-" + version + "-r" + str(serving["revision"])
     return {
         "region": region,
         "model_name": model_name,
@@ -79,6 +81,30 @@ def already_exists(error):
 
 
 # ====================================================================== 2-4. deploy
+# Where the container installs our code at startup.
+# The container runs "pip install . -r requirements.txt" in code/ before it serves (sagemaker-containers,
+# no way to skip it). A serverless endpoint runs as a non-root user that cannot write to /opt/venv,
+# so that install failed with "Permission denied" (CloudWatch, 2026-12-05). /tmp is writable, so:
+#   PIP_TARGET=/tmp   pip installs our modules (and scikit-learn 1.9.1) into /tmp
+#   PIP_NO_DEPS=1     only those two: numpy, scipy, joblib ... are already in the container
+#   PYTHONPATH=/tmp   Python finds them there, before the container's own scikit-learn 1.9.0
+INSTALL_DIRECTORY = "/tmp"
+
+
+def container_environment(region):
+    """Environment variables of the SageMaker model."""
+    return {
+        "SAGEMAKER_PROGRAM": "inference.py",
+        "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
+        "SAGEMAKER_CONTAINER_LOG_LEVEL": "20",
+        "SAGEMAKER_REGION": region,
+        "PIP_TARGET": INSTALL_DIRECTORY,
+        "PIP_NO_DEPS": "1",
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+        "PYTHONPATH": INSTALL_DIRECTORY,
+    }
+
+
 def create_model(sagemaker, names):
     from botocore.exceptions import ClientError
 
@@ -89,12 +115,7 @@ def create_model(sagemaker, names):
             PrimaryContainer={
                 "Image": names["image_uri"],
                 "ModelDataUrl": names["model_data_url"],
-                "Environment": {
-                    "SAGEMAKER_PROGRAM": "inference.py",
-                    "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
-                    "SAGEMAKER_CONTAINER_LOG_LEVEL": "20",
-                    "SAGEMAKER_REGION": names["region"],
-                },
+                "Environment": container_environment(names["region"]),
             },
         )
         logger.info("model created: %s", names["model_name"])
@@ -139,8 +160,28 @@ def endpoint_status(sagemaker, endpoint_name):
     return description["EndpointStatus"], description["EndpointConfigName"]
 
 
+def wait_deleted(sagemaker, endpoint_name, timeout_seconds=600):
+    """Poll every 15 s until the endpoint no longer exists."""
+    started = time.time()
+    while True:
+        status, _ = endpoint_status(sagemaker, endpoint_name)
+        if status is None:
+            logger.info("endpoint deleted: %s (%d s)", endpoint_name, time.time() - started)
+            return
+        if time.time() - started > timeout_seconds:
+            raise TimeoutError(f"endpoint still exists after {timeout_seconds} s (status {status})")
+        logger.info("endpoint status: %s, waiting for the delete (%d s)", status, time.time() - started)
+        time.sleep(15)
+
+
 def create_or_update_endpoint(sagemaker, names):
     status, current_config = endpoint_status(sagemaker, names["endpoint_name"])
+    if status == "Failed":
+        # A failed endpoint cannot be updated: delete it, then create it again below.
+        logger.info("endpoint is Failed (config %s): deleting it first", current_config)
+        sagemaker.delete_endpoint(EndpointName=names["endpoint_name"])
+        wait_deleted(sagemaker, names["endpoint_name"])
+        status, current_config = None, None
     if status is None:
         sagemaker.create_endpoint(EndpointName=names["endpoint_name"],
                                   EndpointConfigName=names["endpoint_config_name"])

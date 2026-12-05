@@ -188,4 +188,7 @@ aws:
     image_registry_account: "662702820516"   # AWS-owned registry of the prebuilt containers in eu-north-1
     image_repository: sagemaker-scikit-learn
     image_tag: 1.9-0-cpu-py3      # scikit-learn 1.9 container; code/requirements.txt pins the exact version
+    revision: 2                   # bump when the SageMaker model settings change (not the model files):
+                                  # model nha-5-168-<version>-r<revision>. r2: install the code into /tmp,
+                                  # because the serverless container cannot write to /opt/venv (2026-12-05)
   budget_alert_usd: 10            # NFR-4

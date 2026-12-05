@@ -66,6 +66,69 @@ def test_every_name_starts_with_the_project_prefix_allowed_by_iam():
     assert names["model_data_url"].endswith("/model.tar.gz")
 
 
+def test_model_name_carries_version_and_revision():
+    names = deploy_endpoint.deployment_names(CONFIG, "123456789012")
+    version = CONFIG["inference"]["model"]["version"]
+    revision = CONFIG["aws"]["serving"]["revision"]
+    assert names["model_name"] == f"nha-5-168-{version}-r{revision}"
+    assert names["endpoint_config_name"] == names["model_name"] + "-serverless"
+
+
+def test_container_installs_the_code_into_a_writable_folder_on_the_python_path():
+    # the serverless container cannot write to /opt/venv (CloudWatch, 2026-12-05)
+    environment = deploy_endpoint.container_environment("eu-north-1")
+    assert environment["PIP_TARGET"] == "/tmp"
+    assert environment["PYTHONPATH"] == environment["PIP_TARGET"]
+    assert environment["PIP_NO_DEPS"] == "1"
+    assert environment["SAGEMAKER_PROGRAM"] == "inference.py"
+    for value in environment.values():
+        assert isinstance(value, str)          # SageMaker accepts string values only
+
+
+class FakeSageMaker:
+    """Records the calls; describe_endpoint follows a list of statuses (None = not found)."""
+
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.calls = []
+
+    def describe_endpoint(self, EndpointName):
+        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        if status is None:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "ValidationException",
+                                         "Message": "Could not find endpoint " + EndpointName}},
+                              "DescribeEndpoint")
+        return {"EndpointStatus": status, "EndpointConfigName": "old-config"}
+
+    def delete_endpoint(self, EndpointName):
+        self.calls.append("delete")
+
+    def create_endpoint(self, EndpointName, EndpointConfigName):
+        self.calls.append("create")
+
+    def update_endpoint(self, EndpointName, EndpointConfigName):
+        self.calls.append("update")
+
+
+def test_a_failed_endpoint_is_deleted_then_created(monkeypatch):
+    pytest.importorskip("botocore")
+    monkeypatch.setattr(deploy_endpoint.time, "sleep", lambda seconds: None)
+    names = deploy_endpoint.deployment_names(CONFIG, "123456789012")
+    # Failed -> (delete) Deleting -> gone
+    fake = FakeSageMaker(["Failed", "Deleting", None])
+    deploy_endpoint.create_or_update_endpoint(fake, names)
+    assert fake.calls == ["delete", "create"]
+
+
+def test_a_working_endpoint_with_an_old_config_is_updated():
+    pytest.importorskip("botocore")
+    names = deploy_endpoint.deployment_names(CONFIG, "123456789012")
+    fake = FakeSageMaker(["InService"])
+    deploy_endpoint.create_or_update_endpoint(fake, names)
+    assert fake.calls == ["update"]
+
+
 # ------------------------------------------------------------------ 3. inference.py = predict()
 @needs_models
 def test_inference_gives_the_same_answer_as_predict(tmp_path):
