@@ -209,4 +209,17 @@ aws:
   lambda:                         # aws/lambda_handler.py
     endpoint_read_timeout_seconds: 24   # API Gateway stops at 29 s: answer 503 before that
     retry_after_seconds: 10             # a cold start is ~25-35 s; the next try finds the endpoint warm
+  api:                            # aws/deploy_api.py: Lambda + API Gateway (FR-16, FR-18)
+    function_name: nha-5-168-predict
+    lambda_role: nha-5-168-lambda-exec
+    lambda_runtime: python3.12
+    lambda_memory_mb: 256         # the Lambda only checks the request and calls the endpoint
+    lambda_timeout_seconds: 28    # below the 29 s of API Gateway
+    api_name: nha-5-168-api       # REST API (Regional): POST /predict, API key required
+    stage: prod
+    key_name: nha-5-168-demo-key  # the key value goes to .env (API_KEY), never to git or the logs
+    usage_plan_name: nha-5-168-demo-plan
+    throttle_rate_per_second: 5   # protects the free-plan credit if the key leaks
+    throttle_burst: 10
+    quota_per_day: 1000
   budget_alert_usd: 10            # NFR-4
