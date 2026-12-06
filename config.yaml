@@ -112,6 +112,20 @@ scratch_transformer:
     dropout: 0.1
     layer_norm: pre               # Pre-LN: steadier when training from scratch
     pooling: mean                 # mean over real tokens (padding excluded)
+  training:                       # src/train_scratch.py (FR-6A, FR-9)
+    batch_size: 32                # 358 steps per epoch; ~136 ms per step on the laptop CPU
+    learning_rate: 5.0e-4         # peak, after the warmup
+    weight_decay: 0.01            # weights only; no decay on biases and LayerNorm
+    warmup_epochs: 1              # linear warmup, then linear decay to 0 at max_epochs
+    max_epochs: 30
+    patience: 3                   # early stopping: stop after 3 epochs without a better val macro F1
+    gradient_clip: 1.0
+    eval_batch_size: 128
+    class_weight_options: [null, balanced]   # same options as the baseline (DEC-8, DEC-9)
+    seeds: [42]                   # the grid: 2 targets x 2 class weights x 1 seed = 4 runs
+    seed_check: [1234]            # --seed-check: the selected setting again with these seeds (noise check)
+  # selected:                     # optional, like baseline.selected; empty = best val macro F1 (ties: lowest ECE)
+  #   type: {class_weight: balanced, seed: 42}
 
 # ---------------------------------------------------------- transformer model (FR-6)
 transformer:
