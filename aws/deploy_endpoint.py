@@ -88,6 +88,11 @@ def already_exists(error):
 #   PIP_TARGET=/tmp   pip installs our modules (and scikit-learn 1.9.1) into /tmp
 #   PIP_NO_DEPS=1     only those two: numpy, scipy, joblib ... are already in the container
 #   PYTHONPATH=/tmp   Python finds them there, before the container's own scikit-learn 1.9.0
+# Cold start (r3, from the CloudWatch timeline of 2026-12-06: 35 s in total):
+#   SAGEMAKER_MODEL_SERVER_WORKERS=1  one worker: two workers loaded sklearn + the models at the same
+#                                     time on the small serverless CPU (~12 s); one is enough here
+#   PIP_NO_BUILD_ISOLATION=0          use the setuptools already in the container instead of downloading
+#                                     it (~3 s). pip reads this variable upside down: "0" turns isolation OFF
 INSTALL_DIRECTORY = "/tmp"
 
 
@@ -101,7 +106,9 @@ def container_environment(region):
         "PIP_TARGET": INSTALL_DIRECTORY,
         "PIP_NO_DEPS": "1",
         "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+        "PIP_NO_BUILD_ISOLATION": "0",
         "PYTHONPATH": INSTALL_DIRECTORY,
+        "SAGEMAKER_MODEL_SERVER_WORKERS": "1",
     }
 
 

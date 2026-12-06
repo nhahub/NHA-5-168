@@ -80,6 +80,8 @@ def test_container_installs_the_code_into_a_writable_folder_on_the_python_path()
     assert environment["PIP_TARGET"] == "/tmp"
     assert environment["PYTHONPATH"] == environment["PIP_TARGET"]
     assert environment["PIP_NO_DEPS"] == "1"
+    assert environment["PIP_NO_BUILD_ISOLATION"] == "0"        # "0" = isolation OFF (pip reads it upside down)
+    assert environment["SAGEMAKER_MODEL_SERVER_WORKERS"] == "1"
     assert environment["SAGEMAKER_PROGRAM"] == "inference.py"
     for value in environment.values():
         assert isinstance(value, str)          # SageMaker accepts string values only

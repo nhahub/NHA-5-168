@@ -194,7 +194,7 @@ aws:
     processed_prefix: data/processed/v1   # never overwritten: a new split goes to v2 (BR-5)
   endpoint:
     name: nha-5-168-endpoint      # IAM allows only names that start with nha-5-168- (aws/iam/)
-    memory_size_mb: 2048          # baseline models are ~8 MB; raise for DistilBERT (max 6144)
+    memory_size_mb: 3072          # more memory = more CPU in Serverless: cold start 35 s at 2048 (2026-12-06); max 6144
     max_concurrency: 2
   serving:                        # used by aws/package_model.py and aws/deploy_endpoint.py
     model_prefix: models          # s3://<bucket>/models/<inference.model.version>/model.tar.gz
@@ -202,7 +202,11 @@ aws:
     image_registry_account: "662702820516"   # AWS-owned registry of the prebuilt containers in eu-north-1
     image_repository: sagemaker-scikit-learn
     image_tag: 1.9-0-cpu-py3      # scikit-learn 1.9 container; code/requirements.txt pins the exact version
-    revision: 2                   # bump when the SageMaker model settings change (not the model files):
+    revision: 3                   # bump when the SageMaker model settings change (not the model files):
                                   # model nha-5-168-<version>-r<revision>. r2: install the code into /tmp,
-                                  # because the serverless container cannot write to /opt/venv (2026-12-05)
+                                  # because the serverless container cannot write to /opt/venv (2026-12-05).
+                                  # r3: one worker and no pip build isolation, for a shorter cold start (2026-12-06)
+  lambda:                         # aws/lambda_handler.py
+    endpoint_read_timeout_seconds: 24   # API Gateway stops at 29 s: answer 503 before that
+    retry_after_seconds: 10             # a cold start is ~25-35 s; the next try finds the endpoint warm
   budget_alert_usd: 10            # NFR-4

@@ -97,6 +97,42 @@ def test_endpoint_failure_gives_500_without_details():
     assert "secret internal detail" not in response["body"]
 
 
+# ------------------------------------------------------------------ 3b. cold start -> 503 + Retry-After
+class SlowRuntime:
+    """Raises the same error type botocore raises when the read timeout expires."""
+
+    def invoke_endpoint(self, **arguments):
+        from botocore.exceptions import ReadTimeoutError
+        raise ReadTimeoutError(endpoint_url="https://runtime.sagemaker.eu-north-1.amazonaws.com")
+
+
+def test_cold_start_timeout_gives_503_with_retry_after(capsys, monkeypatch):
+    pytest.importorskip("botocore")
+    monkeypatch.setenv("RETRY_AFTER_SECONDS", "10")
+    response, _ = call(json.dumps({"body": "text " + SECRET_WORDS}), SlowRuntime())
+    assert response["statusCode"] == 503
+    assert response["headers"]["Retry-After"] == "10"
+    assert response["headers"]["Content-Type"] == "application/json"
+    assert "Retry in about 10 seconds" in json.loads(response["body"])["error"]
+    log_lines = capsys.readouterr().out
+    assert '"cold_start_timeout"' in log_lines
+    assert SECRET_WORDS not in log_lines
+
+
+def test_runtime_client_has_a_short_read_timeout_and_no_retries(monkeypatch):
+    pytest.importorskip("boto3")
+    monkeypatch.setenv("READ_TIMEOUT_SECONDS", "24")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-north-1")
+    # fake keys: boto3 stops at the environment and never reads this machine's ~/.aws profiles
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.setitem(lambda_handler._runtime_client, "client", None)
+    client = lambda_handler.get_runtime_client()
+    assert client.meta.config.read_timeout == 24
+    assert client.meta.config.retries["total_max_attempts"] == 1
+
+
 # ------------------------------------------------------------------ 4. logs (FR-17, NFR-6)
 def test_log_has_the_fields_and_never_the_ticket_text(capsys):
     call(json.dumps({"subject": SECRET_WORDS, "body": "My card " + SECRET_WORDS}))
