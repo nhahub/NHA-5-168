@@ -139,6 +139,10 @@ transformer:
   fp16: true                      # only on a GPU (Colab); set false on CPU
   early_stopping_patience: 1
   metric_for_best_model: macro_f1
+  eval_batch_size: 64
+  class_weight_options: [null, balanced]   # the same grid as the baseline and the scratch Transformer
+  seed: 42
+  models_dir: models/distilbert   # selected model per target (git-ignored; ~255 MB each, kept on Google Drive)
 
 # ---------------------------------------------------------- evaluation (FR-8, FR-11)
 evaluation:
