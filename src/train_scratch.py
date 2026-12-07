@@ -20,6 +20,7 @@ Run from the project root:
     python src/train_scratch.py                  the 4 runs + selection
     python src/train_scratch.py --seed-check     the selected setting again with other seeds (gap or noise?)
     python src/train_scratch.py --data-curve     the selected setting on 25/50/75% of the train families
+    python src/train_scratch.py --calibrate      temperature scaling of the selected models (no retraining)
     python src/train_scratch.py --evaluate-test  the selected models ONCE on the test set (refuses a 2nd time)
     python src/train_scratch.py --max-epochs 1   quick smoke run (any mode)
 """
@@ -192,15 +193,47 @@ def build_model(model_settings, vocab_size, number_of_classes):
     )
 
 
-def predict_probabilities(model, id_lists, batch_size):
-    """Softmax probabilities (tickets x classes), columns in the order of the classes. No dropout, no gradients."""
+def predict_logits(model, id_lists, batch_size):
+    """Raw scores before the softmax (tickets x classes). No dropout, no gradients."""
     model.eval()
     parts = []
     with torch.no_grad():
         for start in range(0, len(id_lists), batch_size):
             batch = st.pad_batch(id_lists[start:start + batch_size], model.max_length)
-            parts.append(torch.softmax(model(batch), dim=-1))
+            parts.append(model(batch))
     return torch.cat(parts).numpy().astype(np.float64)
+
+
+def softmax_with_temperature(logits, temperature=1.0):
+    """softmax(logits / T). T > 1 lowers the confidence, T < 1 raises it; the top class never changes."""
+    scaled = logits / temperature
+    scaled = scaled - scaled.max(axis=1, keepdims=True)          # numerical safety: exp never overflows
+    exponent = np.exp(scaled)
+    return exponent / exponent.sum(axis=1, keepdims=True)
+
+
+def predict_probabilities(model, id_lists, batch_size, temperature=1.0):
+    """Probabilities (tickets x classes), columns in the order of the classes."""
+    return softmax_with_temperature(predict_logits(model, id_lists, batch_size), temperature)
+
+
+# ====================================================================== 2b. temperature scaling (calibration)
+def fit_temperature(logits, label_indices, low=0.5, high=5.0, step=0.01):
+    """
+    The T that gives the lowest validation loss (mean -log p(real class)), tried on a grid.
+    One number, fitted AFTER training: the predicted class stays the same, so F1 and accuracy do not
+    change; only the confidence moves closer to the real accuracy (lower ECE).
+    """
+    best_temperature = 1.0
+    best_loss = mean_cross_entropy(softmax_with_temperature(logits, 1.0), label_indices)
+    steps = int(round((high - low) / step))
+    for index in range(steps + 1):
+        temperature = round(low + index * step, 4)
+        loss = mean_cross_entropy(softmax_with_temperature(logits, temperature), label_indices)
+        if loss < best_loss:
+            best_loss = loss
+            best_temperature = temperature
+    return best_temperature, best_loss
 
 
 # ====================================================================== 3. the training loop
@@ -311,6 +344,7 @@ def make_checkpoint(model_settings, vocab_size, classes, target_name, label_colu
         "best_epoch": int(best_epoch),
         "tokenizer_sha256": tokenizer_sha256,
         "val_metrics": plain_metrics,
+        "temperature": 1.0,                    # set by --calibrate (temperature scaling)
         "state_dict": state_dict,
     }
 
@@ -554,6 +588,7 @@ def train_all(config, project_root, max_epochs=None, targets=None):
             mlflow.log_artifact(str(target_folder / "validation_slices.csv"))
             mlflow.log_artifact(str(target_folder / "model.pt"))
     logger.info("grid results written: %s", models_root / "grid_results.csv")
+    calibrate(config, project_root, targets)
     return results_table
 
 
@@ -635,6 +670,63 @@ def data_curve(config, project_root, max_epochs=None, targets=None):
         logger.info("DATA CURVE %-10s\n%s", target_name, curve.to_string(index=False))
 
 
+def calibrate(config, project_root, targets=None):
+    """
+    Temperature scaling of each selected model (models/scratch_transformer/<target>/model.pt):
+    fit T on validation, save it in the checkpoint, and report ECE and review share before/after.
+    Note: T is fitted AND scored on validation here, so the "after" ECE is a little optimistic;
+    the honest number is the test ECE (--evaluate-test, once).
+    """
+    scratch = config["scratch_transformer"]
+    models_root = project_root / scratch["models_dir"]
+    k = config["evaluation"]["top_k"]
+    bins = config["evaluation"]["calibration_bins"]
+    threshold = config["inference"]["review_threshold"]
+    batch_size = scratch["training"]["eval_batch_size"]
+    prepared = prepare_data(config, project_root)
+
+    for target_name in targets or TARGET_NAMES:
+        target_folder = models_root / target_name
+        model, checkpoint = load_checkpoint(target_folder / "model.pt")
+        if checkpoint["tokenizer_sha256"] != prepared["tokenizer_sha256"]:
+            raise ValueError("the tokenizer file changed since this model was trained")
+        classes = checkpoint["classes"]
+        val_names = list(prepared["validation"][checkpoint["label_column"]])
+        val_indices = labels_to_indices(val_names, classes)
+        logits = predict_logits(model, prepared["val_ids"], batch_size)
+
+        before = softmax_with_temperature(logits, 1.0)
+        temperature, _ = fit_temperature(logits, val_indices)
+        after = softmax_with_temperature(logits, temperature)
+        rows = {}
+        for name, probabilities in [("before", before), ("after", after)]:
+            metrics, _, _, reliability, _ = evaluate.evaluate_predictions(val_names, probabilities, classes, k, bins)
+            metrics["val_loss"] = mean_cross_entropy(probabilities, val_indices)
+            metrics["review_share"] = review_share(probabilities, threshold)
+            rows[name] = metrics
+            reliability.to_csv(target_folder / f"reliability_{name}_calibration.csv", index=False)
+
+        checkpoint["temperature"] = float(temperature)
+        torch.save(checkpoint, target_folder / "model.pt")
+        report = {"temperature": float(temperature), "fitted_on": "validation",
+                  "before": {name: float(value) for name, value in rows["before"].items()},
+                  "after": {name: float(value) for name, value in rows["after"].items()}}
+        with open(target_folder / "calibration.json", "w", encoding="utf-8") as file:
+            json.dump(report, file, indent=2)
+
+        with mlflow.start_run(run_name=f"scratch_{target_name}_calibration"):
+            mlflow.set_tags({"stage": "calibration", "target": target_name, "model": "scratch_transformer"})
+            mlflow.log_params({"target": target_name, "temperature": temperature, "fitted_on": "validation"})
+            for name in ["before", "after"]:
+                mlflow.log_metrics({f"val_{metric}_{name}": value for metric, value in rows[name].items()})
+            mlflow.log_artifact(str(target_folder / "calibration.json"))
+        logger.info("CALIBRATION %-10s T=%.2f | ECE %.3f -> %.3f | val loss %.3f -> %.3f | macro F1 %.3f -> %.3f "
+                    "(must not change) | review share %.3f -> %.3f", target_name, temperature,
+                    rows["before"]["ece"], rows["after"]["ece"], rows["before"]["val_loss"], rows["after"]["val_loss"],
+                    rows["before"]["macro_f1"], rows["after"]["macro_f1"],
+                    rows["before"]["review_share"], rows["after"]["review_share"])
+
+
 def evaluate_test(config, project_root, targets=None):
     """Score the selected model of each target ONCE on the test set. A second call is refused."""
     scratch = config["scratch_transformer"]
@@ -661,14 +753,15 @@ def evaluate_test(config, project_root, targets=None):
         if checkpoint["tokenizer_sha256"] != tokenizer_sha256:
             raise ValueError("the tokenizer file changed since this model was trained")
         label_column, classes = checkpoint["label_column"], checkpoint["classes"]
-        probabilities = predict_probabilities(model, test_ids, eval_batch_size)
+        temperature = checkpoint.get("temperature", 1.0)
+        probabilities = predict_probabilities(model, test_ids, eval_batch_size, temperature)
         metrics, scores, confusion, reliability, _ = evaluate.evaluate_predictions(
             list(test[label_column]), probabilities, classes, k, bins)
         metrics["review_share"] = review_share(probabilities, threshold)
         references = evaluate.reference_baselines(list(train[label_column]), list(test[label_column]), classes, k)
         with mlflow.start_run(run_name=f"scratch_{target_name}_TEST"):
             mlflow.set_tags({"stage": "test", "target": target_name, "model": "scratch_transformer"})
-            mlflow.log_params(checksums)
+            mlflow.log_params({**checksums, "temperature": temperature})
             mlflow.log_metrics({f"test_{name}": value for name, value in metrics.items()})
             mlflow.log_metrics({f"test_{name}": value for name, value in references.items()})
             tb.log_tables_and_plots(f"scratch | {target_name} | TEST", scores, confusion, reliability, metrics["ece"])
@@ -686,6 +779,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--seed-check", action="store_true", help="the selected setting with other seeds")
     mode.add_argument("--data-curve", action="store_true", help="the selected setting on 25/50/75%% of train")
+    mode.add_argument("--calibrate", action="store_true", help="temperature scaling of the selected models")
     mode.add_argument("--evaluate-test", action="store_true", help="score the selected models on TEST (once)")
     parser.add_argument("--max-epochs", type=int, default=None, help="override max_epochs (smoke runs)")
     parser.add_argument("--targets", nargs="+", choices=TARGET_NAMES, default=None)
@@ -699,6 +793,8 @@ def main():
     tb.setup_mlflow(config, project_root)
     if arguments.evaluate_test:
         evaluate_test(config, project_root, arguments.targets)
+    elif arguments.calibrate:
+        calibrate(config, project_root, arguments.targets)
     elif arguments.seed_check:
         seed_check(config, project_root, arguments.max_epochs, arguments.targets)
     elif arguments.data_curve:

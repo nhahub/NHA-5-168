@@ -151,3 +151,30 @@ def test_choose_run_takes_best_f1_then_lowest_ece():
     selected = ts.choose_run({"scratch_transformer": {"selected": {"type": {"class_weight": None, "seed": 42}}}},
                              table, "type")
     assert selected["class_weight"] == "none"
+
+
+# ------------------------------------------------------------------ 4. temperature scaling
+def test_temperature_keeps_the_top_class_and_lowers_the_confidence():
+    logits = np.array([[2.0, 0.5], [0.1, 1.2], [3.0, -1.0]])
+    plain = ts.softmax_with_temperature(logits, 1.0)
+    softer = ts.softmax_with_temperature(logits, 1.5)
+    assert (plain.argmax(axis=1) == softer.argmax(axis=1)).all()       # same answers -> same F1
+    assert (softer.max(axis=1) < plain.max(axis=1)).all()              # lower confidence
+    assert plain[0][0] == pytest.approx(0.8176, abs=1e-4)               # the worked example: 0.82 -> 0.73
+    assert softer[0][0] == pytest.approx(0.7311, abs=1e-4)
+
+
+def test_fit_temperature_cools_an_overconfident_model():
+    # overconfident: big logit gaps, but only 70% of the answers are right -> best T is above 1
+    generator = np.random.default_rng(0)
+    logits = []
+    labels = []
+    for position in range(400):
+        predicted = position % 2
+        row = [0.0, 0.0]
+        row[predicted] = 4.0
+        logits.append(row)
+        labels.append(predicted if generator.random() < 0.7 else 1 - predicted)
+    temperature, loss = ts.fit_temperature(np.array(logits), labels)
+    assert temperature > 1.5
+    assert loss < ts.mean_cross_entropy(ts.softmax_with_temperature(np.array(logits), 1.0), labels)
