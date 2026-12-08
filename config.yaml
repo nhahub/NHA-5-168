@@ -165,8 +165,32 @@ inference:
   review_threshold: 0.5           # DEC-5: starting value, final value from threshold analysis
   max_length: 256                 # must match transformer.max_length
   model:                          # the model behind predict(); changing it needs no code change (NFR-7)
-    kind: baseline                # baseline | scratch_transformer | distilbert (later)
+    kind: baseline                # baseline | scratch_transformer | distilbert
     version: baseline-v2          # returned as model_version (FR-12); same baseline models as v1, package adds validation.py
+
+# ---------------------------------------------------------- demo interface (app/streamlit_app.py)
+app:
+  compare_models:                 # "Compare models" tab, local only: kind -> model_version shown
+    baseline: baseline-v2
+    scratch_transformer: scratch-transformer-v1
+    distilbert: distilbert-v1
+  api_timeout_seconds: 35         # a cold start through API Gateway takes ~23 s
+  examples:                       # sample tickets for the demo (written for the demo, not from the dataset)
+    - name: Double charge
+      subject: Charged twice for my subscription
+      body: Hello, I noticed two payments on my card this month for the same invoice. Please refund one of them.
+    - name: Service outage
+      subject: Platform down since this morning
+      body: Our whole team cannot log in to the dashboard since 8 am. The status page shows no incident. This is blocking all our work.
+    - name: New laptop for a hire
+      subject: Equipment for a new employee
+      body: We have a new colleague starting on Monday. Please prepare a laptop with VPN access and the standard software.
+    - name: Feature question
+      subject: ""
+      body: Does the analytics module support exporting reports to Excel, and is it included in the premium plan?
+    - name: Empty body (error)
+      subject: Hello
+      body: ""
 
 # ---------------------------------------------------------- experiment tracking (FR-9, FR-10, DEC-6)
 mlflow:

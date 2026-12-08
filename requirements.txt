@@ -30,6 +30,9 @@ mlflow>=3.10,<4       # match the MLflow version of SageMaker MLflow Apps (DEC-6
 fastapi>=0.110
 uvicorn>=0.27
 
+# ---------- Demo interface ----------
+streamlit>=1.40        # app/streamlit_app.py
+
 # ---------- AWS deployment ----------
 boto3>=1.34            # S3 uploads, calling the endpoint
 # SageMaker deployment tools are in requirements-aws.txt (Linux/Mac only)
