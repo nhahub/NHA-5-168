@@ -1,0 +1,13 @@
+# Docker image (Dockerfile): the baseline model + FastAPI + Streamlit only. No torch: the image stays small.
+# Versions match requirements-lock.txt; scikit-learn MUST be the version the models were trained with.
+scikit-learn==1.9.1
+numpy==2.5.5
+scipy==1.18.1
+pandas==3.1.1
+joblib==1.6.0
+PyYAML==6.0.3
+fastapi==0.163.2
+uvicorn==0.54.0
+pydantic==2.14.3
+python-dotenv==1.2.4
+streamlit==1.68.0

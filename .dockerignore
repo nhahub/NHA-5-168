@@ -1,0 +1,22 @@
+# Keep the image small and free of data, models and secrets
+.env
+.env.*
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+data
+models
+mlartifacts
+mlruns
+mlflow.db
+dist
+logs
+notebooks
+reports
+docs
+tests
+aws
+*.pdf
