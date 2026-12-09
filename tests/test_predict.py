@@ -116,3 +116,37 @@ def test_at1_clear_billing_email_has_billing_in_top3():
 def test_at2_vague_text_needs_review():
     result = predict_module.predict("", "hello, I need help")
     assert result["needs_review"] is True
+
+
+# ------------------------------------------------------------------ the other predictors (tiny models, no files needed)
+def test_unknown_model_kind_is_refused():
+    with pytest.raises(ValueError):
+        predict_module.build_predictor(CONFIG, PROJECT_ROOT, "lstm", "x")
+
+
+def test_scratch_predictor_reads_classes_and_temperature_from_the_checkpoint(tmp_path):
+    torch = pytest.importorskip("torch")
+    import scratch_transformer
+    from bpe_tokenizer import BPETokenizer
+
+    tokenizer = BPETokenizer.train(["the invoice was charged twice", "the server is down again"], 60,
+                                   ["[PAD]", "[UNK]", "[CLS]", "[SEP]"], ["<name>"])
+    tokenizer.save(tmp_path / "tokenizer.json")
+    settings = {"max_length": 16, "d_model": 8, "heads": 2, "layers": 1, "feed_forward": 16, "dropout": 0.0}
+    targets = {"type": ["Incident", "Request", "Problem", "Change"],
+               "department": ["Billing and Payments", "Technical Support"]}
+    for target_name, classes in targets.items():
+        torch.manual_seed(0)
+        model = scratch_transformer.ScratchTransformerClassifier(len(tokenizer.vocab), len(classes), **settings)
+        (tmp_path / target_name).mkdir()
+        torch.save({"model_settings": settings, "vocab_size": len(tokenizer.vocab), "classes": classes,
+                    "temperature": 2.0, "state_dict": model.state_dict()}, tmp_path / target_name / "model.pt")
+
+    predictor = predict_module.ScratchPredictor(tmp_path, "scratch-test")
+    probabilities = predictor.probabilities("invoice charged twice " * 40)   # longer than max_length: cut, not refused
+    assert list(probabilities["department"]) == targets["department"]
+    assert sum(probabilities["type"].values()) == pytest.approx(1.0)
+    assert predictor.temperatures["type"] == 2.0
+    result = predict_module.predict("Invoice", "charged twice", predictor=predictor, config=CONFIG)
+    assert result["model_version"] == "scratch-test"
+    assert len(result["departments"]) == 2

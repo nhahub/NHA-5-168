@@ -5,7 +5,7 @@ and inside the SageMaker endpoint).
 
 Two parts:
     - a Predictor turns one text into probabilities. It is the only part that changes when the
-      model changes (baseline now; the from-scratch Transformer and DistilBERT later).
+      model changes: BaselinePredictor (deployed), ScratchPredictor, DistilBertPredictor.
     - predict() holds the rules of the SRS and never changes.
 
 The text is cleaned with the SAME functions used for training (preprocess.clean_text and
@@ -73,14 +73,137 @@ class BaselinePredictor:
         return result
 
 
-def load_predictor(config, project_root):
-    """Build the predictor named in config inference.model (only "baseline" exists for now)."""
-    model_settings = config["inference"]["model"]
-    kind = model_settings["kind"]
+def softmax_with_temperature(logits, temperature):
+    """Probabilities from raw scores, divided by the calibration temperature T first."""
+    import torch
+    return torch.softmax(logits / temperature, dim=-1)
+
+
+def file_fingerprint(paths):
+    """Short SHA-256 of several files, for the logs."""
+    hasher = hashlib.sha256()
+    for path in paths:
+        with open(path, "rb") as model_file:
+            for block in iter(lambda: model_file.read(1 << 20), b""):
+                hasher.update(block)
+    return hasher.hexdigest()[:12]
+
+
+class ScratchPredictor:
+    """
+    The Transformer built from scratch: own BPE tokenizer + one checkpoint per target, with the
+    calibration temperature saved in the checkpoint (src/train_scratch.py --calibrate).
+    """
+
+    def __init__(self, models_dir, version):
+        import torch
+        import scratch_transformer
+        from bpe_tokenizer import BPETokenizer
+
+        models_dir = Path(models_dir)
+        tokenizer_path = models_dir / "tokenizer.json"
+        if not tokenizer_path.exists():
+            raise FileNotFoundError(f"{tokenizer_path} not found: run python src/bpe_tokenizer.py first.")
+        self.version = version
+        self.tokenizer = BPETokenizer.load(tokenizer_path)
+        self.models = {}
+        self.classes = {}
+        self.temperatures = {}
+        paths = [tokenizer_path]
+        for target_name in [TARGET_TYPE, TARGET_DEPARTMENT]:
+            checkpoint_path = models_dir / target_name / "model.pt"
+            if not checkpoint_path.exists():
+                raise FileNotFoundError(f"{checkpoint_path} not found: run python src/train_scratch.py first.")
+            checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+            settings = checkpoint["model_settings"]
+            model = scratch_transformer.ScratchTransformerClassifier(
+                vocab_size=checkpoint["vocab_size"], number_of_classes=len(checkpoint["classes"]),
+                max_length=settings["max_length"], d_model=settings["d_model"], heads=settings["heads"],
+                layers=settings["layers"], feed_forward=settings["feed_forward"], dropout=settings["dropout"])
+            model.load_state_dict(checkpoint["state_dict"])
+            model.eval()
+            self.models[target_name] = model
+            self.classes[target_name] = list(checkpoint["classes"])
+            self.temperatures[target_name] = float(checkpoint.get("temperature", 1.0))
+            paths.append(checkpoint_path)
+        self.fingerprint = file_fingerprint(paths)
+
+    def probabilities(self, text):
+        import torch
+        import scratch_transformer
+
+        ids = self.tokenizer.encode(text)
+        result = {}
+        with torch.no_grad():
+            for target_name, model in self.models.items():
+                batch = scratch_transformer.pad_batch([ids], model.max_length)   # cut at max_length (FR-14)
+                row = softmax_with_temperature(model(batch), self.temperatures[target_name])[0]
+                class_probabilities = {}
+                for position in range(len(self.classes[target_name])):
+                    class_probabilities[self.classes[target_name][position]] = float(row[position])
+                result[target_name] = class_probabilities
+        return result
+
+
+class DistilBertPredictor:
+    """Fine-tuned DistilBERT, one folder per target (Hugging Face files + meta.json with classes and T)."""
+
+    def __init__(self, models_dir, version):
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        models_dir = Path(models_dir)
+        self.version = version
+        self.models = {}
+        self.tokenizers = {}
+        self.meta = {}
+        paths = []
+        for target_name in [TARGET_TYPE, TARGET_DEPARTMENT]:
+            folder = models_dir / target_name
+            if not (folder / "meta.json").exists():
+                raise FileNotFoundError(f"{folder / 'meta.json'} not found: copy the DistilBERT models from Drive.")
+            with open(folder / "meta.json", encoding="utf-8") as meta_file:
+                self.meta[target_name] = json.load(meta_file)
+            model = AutoModelForSequenceClassification.from_pretrained(folder)
+            model.eval()
+            self.models[target_name] = model
+            self.tokenizers[target_name] = AutoTokenizer.from_pretrained(folder)
+            paths.append(folder / "meta.json")
+        self.fingerprint = file_fingerprint(paths)
+
+    def probabilities(self, text):
+        import torch
+
+        result = {}
+        with torch.no_grad():
+            for target_name, model in self.models.items():
+                meta = self.meta[target_name]
+                # truncation keeps [CLS] ... [SEP]: a long text is cut, not rejected (FR-14)
+                encoded = self.tokenizers[target_name](text, truncation=True, max_length=meta["max_length"],
+                                                       return_tensors="pt")
+                logits = model(**encoded).logits
+                row = softmax_with_temperature(logits, meta["temperature"])[0]
+                class_probabilities = {}
+                for position in range(len(meta["classes"])):
+                    class_probabilities[meta["classes"][position]] = float(row[position])
+                result[target_name] = class_probabilities
+        return result
+
+
+def build_predictor(config, project_root, kind, version):
+    """A predictor of the given kind: baseline | scratch_transformer | distilbert."""
     if kind == "baseline":
-        models_dir = project_root / config["baseline"]["models_dir"]
-        return BaselinePredictor(models_dir, model_settings["version"])
-    raise ValueError(f"unknown inference.model.kind: {kind}")
+        return BaselinePredictor(project_root / config["baseline"]["models_dir"], version)
+    if kind == "scratch_transformer":
+        return ScratchPredictor(project_root / config["scratch_transformer"]["models_dir"], version)
+    if kind == "distilbert":
+        return DistilBertPredictor(project_root / config["transformer"]["models_dir"], version)
+    raise ValueError(f"unknown model kind: {kind}")
+
+
+def load_predictor(config, project_root):
+    """Build the predictor named in config inference.model (the deployed one)."""
+    model_settings = config["inference"]["model"]
+    return build_predictor(config, project_root, model_settings["kind"], model_settings["version"])
 
 
 # ====================================================================== 2. input

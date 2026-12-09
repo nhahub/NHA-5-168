@@ -1,252 +1,190 @@
 # AI Document Classification & Routing System
 
-![Python](https://img.shields.io/badge/Python-3.9+-blue.svg)
-![AWS](https://img.shields.io/badge/AWS-Cloud-orange.svg)
+![Python](https://img.shields.io/badge/Python-3.12-blue.svg)
+![AWS](https://img.shields.io/badge/AWS-SageMaker%20Serverless-orange.svg)
 ![MLflow](https://img.shields.io/badge/MLflow-Tracking-blue.svg)
-![HuggingFace](https://img.shields.io/badge/HuggingFace-Transformers-yellow.svg)
+![PyTorch](https://img.shields.io/badge/PyTorch-Transformer%20from%20scratch-red.svg)
+![HuggingFace](https://img.shields.io/badge/HuggingFace-DistilBERT-yellow.svg)
+![Docker](https://img.shields.io/badge/Docker-compose-2496ED.svg)
 
 ## 1. Project Overview
 
-Organizations handle different types of incoming documents every day, including complaints, service requests, incidents, and change requests. Sorting these documents manually can take time and may lead to incorrect assignments.
+Organizations receive many customer-support tickets every day: incidents, requests, problems and change requests. Sorting them by hand takes time, and a ticket sent to the wrong team waits longer.
 
-This project focuses on building an AI-based system that classifies incoming documents based on their text content and recommends the most suitable department for each one.
+This system reads a ticket (`subject` + `body`) and returns:
 
-The system also considers prediction confidence. Documents with uncertain predictions are flagged for human review instead of being automatically processed.
+- the **document type** (Incident, Request, Problem, Change) with its confidence;
+- the **three most likely departments** (out of 10) with their confidences;
+- a **`needs_review` flag** when the first department's confidence is below 0.5, so that a person checks the ticket;
+- the **model version** that answered.
+
+Three model families are compared on the same data and with the same metrics: a **TF-IDF baseline**, a **Transformer encoder built from scratch** (own BPE tokenizer, hand-written attention) and a fine-tuned **DistilBERT**. The baseline is deployed on AWS behind an API key.
 
 ## 2. System Architecture
 
-The project consists of three main parts:
-
-1. **Machine Learning Pipeline:** Data preprocessing, feature extraction, model training, and evaluation.
-2. **AWS Deployment:** Storing trained model artifacts and hosting the inference endpoint.
-3. **Inference and Routing:** Receiving document text, generating predictions, and recommending the appropriate department.
-
 ```mermaid
 flowchart TB
-
-    subgraph ML["1. Machine Learning Pipeline"]
-        A["Customer Support Dataset"]
-        B["Data Preprocessing<br/>Cleaning & Tokenization"]
-        C["Feature Extraction<br/>TF-IDF"]
-
-        D["Baseline Models<br/>Logistic Regression<br/>Linear SVM"]
-        E["Transformer Model<br/>DistilBERT Fine-Tuning"]
-
-        F["Model Evaluation<br/>Accuracy / Precision / Recall / F1"]
-        G["MLflow<br/>Experiment Tracking"]
-        H["Trained Model Artifacts"]
-
-        A --> B
-        B --> C
-        C --> D
-        B --> E
-        D --> F
-        E --> F
-        F --> G
-        F --> H
+    subgraph ML["1. Machine learning pipeline"]
+        A["Customer-support tickets<br/>16,337 English"]
+        B["Preprocessing<br/>cleaning, de-duplication,<br/>paraphrase families, group split"]
+        D["Baseline<br/>TF-IDF + Logistic Regression"]
+        E["Transformer from scratch<br/>BPE + hand-written attention"]
+        F["DistilBERT<br/>fine-tuned on Colab"]
+        G["Evaluation<br/>macro F1, top-3, ECE,<br/>calibration, threshold"]
+        H["MLflow"]
+        A --> B --> D & E & F --> G --> H
     end
 
-    subgraph AWS["2. AWS Deployment"]
-        I["Amazon S3<br/>Model Artifacts"]
-        J["Amazon SageMaker<br/>Serverless Endpoint"]
-
-        H --> I
+    subgraph AWS["2. AWS (eu-north-1)"]
+        I["Amazon S3<br/>data + model versions"]
+        J["SageMaker Serverless<br/>endpoint (baseline)"]
         I --> J
     end
 
-    subgraph INFERENCE["3. Inference and Routing"]
-        K["Client Application"]
-        L["Amazon API Gateway"]
-        M["AWS Lambda<br/>Request Handler"]
-        N["Document Classification"]
-        O["Department Recommendations<br/>Top 3"]
-        P{"Confidence Above<br/>Threshold?"}
-        Q["Automatic Routing"]
-        R["Human Review"]
-        S["Prediction Response<br/>Class, Department, Confidence"]
-
-        K --> L
-        L --> M
-        M --> J
-        J --> N
-        N --> O
-        O --> P
-        P -->|Yes| Q
-        P -->|No| R
-        Q --> S
-        R --> S
+    subgraph INF["3. Inference"]
+        K["Client / Streamlit"]
+        L["API Gateway<br/>API key, usage plan"]
+        M["Lambda<br/>input checks, 400 / 503"]
+        K --> L --> M --> J
     end
 
-    T["Amazon CloudWatch<br/>Logs and Monitoring"]
-
+    G -->|baseline selected| I
+    T["CloudWatch logs<br/>no ticket text"]
     M -.-> T
     J -.-> T
-
-    style ML fill:#eaf2ff,stroke:#3973c6,stroke-width:2px
-    style AWS fill:#fff2df,stroke:#d98b25,stroke-width:2px
-    style INFERENCE fill:#e8f7ed,stroke:#29965b,stroke-width:2px
 ```
 
 ## 3. Main Features
 
-- **Document Classification:** Classifies incoming documents into predefined categories such as Incident, Request, Problem, and Change.
-- **Department Recommendation:** Returns the three most likely departments for each document, along with their confidence scores.
-- **Human Review:** Flags predictions with confidence scores below a defined threshold for manual review.
-- **Local and Cloud Inference:** Supports local testing and an AWS-based deployment setup.
+- **Document type and top-3 departments** with calibrated confidences.
+- **Human review flag** (`needs_review`) for low-confidence tickets.
+- **Same `predict()` everywhere:** laptop, FastAPI, Docker and the SageMaker endpoint give identical answers.
+- **Public API on AWS:** API Gateway with API key and throttling → Lambda → SageMaker Serverless; cold start 22.7 s, clear 503 + `Retry-After` while the endpoint wakes up.
+- **Demo interface** (Streamlit): local or AWS prediction, and the three models side by side.
+- **Honest evaluation:** group split against paraphrase leakage, test set scored once per model, calibration and threshold analysis.
 
 ## 4. Technology Stack
 
 | Component | Technologies |
 |---|---|
-| Data Processing | Pandas, NLTK, spaCy |
-| Baseline Models | Scikit-learn, TF-IDF, Logistic Regression, Linear SVM |
-| Transformer Model | Hugging Face Transformers, DistilBERT |
-| Experiment Tracking | MLflow |
-| Backend and Local API | Python, FastAPI |
-| Cloud Storage | Amazon S3 |
-| Model Hosting | Amazon SageMaker Serverless Endpoints |
-| API and Request Handling | AWS Lambda, API Gateway |
-| Monitoring | Amazon CloudWatch |
+| Data processing | pandas, NumPy, PyArrow |
+| Baseline | scikit-learn: TF-IDF, Logistic Regression, Linear SVM |
+| Transformer from scratch | PyTorch (own BPE tokenizer, multi-head self-attention, Pre-LN encoder) |
+| Pretrained Transformer | Hugging Face Transformers, DistilBERT (Google Colab T4) |
+| Experiment tracking | MLflow |
+| Local API and demo | FastAPI, Streamlit, Docker Compose |
+| Cloud | Amazon S3, SageMaker Serverless, Lambda, API Gateway, IAM, CloudWatch (boto3) |
+| Tests | pytest (116 tests) |
 
 ## 5. Repository Structure
 
 ```text
 NHA-5-168/
-│
-├── README.md
-├── requirements.txt
-├── .gitignore
-├── config.yaml
-│
-├── data/
-│   ├── raw/
-│   └── processed/
-│
-├── notebooks/
-│   ├── 01_eda.ipynb
-│   ├── 02_baseline.ipynb
-│   └── 03_transformer.ipynb
-│
+├── config.yaml                 every setting (paths, hyperparameters, threshold, AWS names)
+├── requirements.txt            development (requirements-docker.txt: Docker image only)
+├── Dockerfile, docker-compose.yml
+├── app/streamlit_app.py        demo interface
 ├── src/
-│   ├── preprocess.py
-│   ├── train_baseline.py
-│   ├── train_transformer.py
-│   ├── evaluate.py
-│   └── predict.py
-│
-├── aws/
-│   ├── lambda_handler.py
-│   └── deploy_endpoint.py
-│
-└── docs/
-    └── architecture.md
+│   ├── preprocess.py           cleaning, paraphrase families (Union-Find), group split
+│   ├── evaluate.py             metrics shared by every model (macro F1, top-3, ECE, ...)
+│   ├── train_baseline.py       TF-IDF baselines
+│   ├── bpe_tokenizer.py        BPE tokenizer from scratch
+│   ├── scratch_transformer.py  Transformer encoder from scratch
+│   ├── train_scratch.py        training, calibration, test (from-scratch model)
+│   ├── train_transformer.py    DistilBERT fine-tuning
+│   ├── threshold_analysis.py   needs_review trade-off
+│   ├── predict.py              predict() + the three predictors
+│   ├── validation.py           input rules (shared with Lambda)
+│   ├── api.py                  local FastAPI service
+│   └── s3_data.py              data upload/download with SHA-256 checks
+├── aws/                        packaging, endpoint, Lambda + API Gateway, IAM policies, logs
+├── notebooks/                  01 EDA · 02 baseline · 03 DistilBERT on Colab
+├── reports/                    EDA, Baseline and Final reports (+ figures)
+├── docs/                       BRD, SRS, pipeline
+└── tests/
 ```
 
-**Note:** The `data/` directory is not included in the repository. The dataset should be downloaded separately before running the preprocessing scripts.
+Data, models, MLflow files and `.env` are not in the repository (`.gitignore`).
 
 ## 6. Dataset
 
-The project uses the **Customer Support Tickets** dataset by Tobias Bück.
+[Customer Support Tickets](https://huggingface.co/datasets/Tobi-Bueck/customer-support-tickets) by Tobias Bück (synthetic), licence **CC BY-NC 4.0**: education only, not redistributed. We use the 16,337 English tickets after de-duplication. Download the file `aa_dataset-tickets-multi-lang-5-2-50-version.csv` into `data/raw/`.
 
-The dataset is available through Kaggle and Hugging Face.
+The tickets come in **paraphrase families** (the same ticket written two or three times). A random split would leave a "sister" of 59.4% of the test tickets in training; the group split by family brings this to **1.47%**.
 
-The original dataset files are not included in this repository. Users need to download the dataset and place the files inside `data/raw/` before running the project.
+## 7. Results (test set, 2,436 tickets, each model scored once)
 
-Dataset licensing and usage conditions should be checked before redistribution or commercial use.
+| Model | Type macro F1 | Dept. macro F1 | Dept. accuracy | Dept. top-3 | Dept. ECE |
+|---|---|---|---|---|---|
+| **Baseline** (deployed) | 0.804 | **0.305** | 0.358 | 0.690 | 0.062 |
+| Transformer from scratch | 0.793 | 0.270 | 0.344 | 0.673 | 0.063 |
+| DistilBERT | **0.809** | 0.292 | **0.408** | **0.747** | **0.033** |
+| Random / 3 most frequent | 0.250 | 0.100 | 0.171 | 0.630 | |
 
-## 7. Model Performance Comparison
-
-The project evaluates different approaches to document classification, starting with traditional machine learning models and then comparing them with a Transformer-based model.
-
-All models are evaluated using the same train/test split to make the comparison consistent.
-
-| Model | Accuracy | Precision | Recall | F1-Score |
-|---|---|---|---|---|
-| Logistic Regression | TBD | TBD | TBD | TBD |
-| Linear SVM | TBD | TBD | TBD | TBD |
-| DistilBERT | TBD | TBD | TBD | TBD |
-
-*The metrics will be added after completing the final training and evaluation runs.*
+On macro F1 the three models are tied within noise. DistilBERT is better on accuracy, top-3 and calibration. Department macro F1 stops near 0.30 for all three: five departments use almost the same words. Full analysis: [`reports/Final_Report.md`](reports/Final_Report.md).
 
 ## 8. Running the Project Locally
 
-The project can be tested locally without deploying the model to AWS. This setup uses a locally trained model and a FastAPI application to handle prediction requests.
-
-### 8.1. Clone the Repository
+### 8.1 Install
 
 ```bash
 git clone https://github.com/nhahub/NHA-5-168.git
 cd NHA-5-168
-```
-
-### 8.2. Install Dependencies
-
-```bash
+python -m venv .venv
+.venv\Scripts\activate            # Windows  (Linux/Mac: source .venv/bin/activate)
 pip install -r requirements.txt
+pytest tests/ -q
 ```
 
-### 8.3. Prepare the Dataset
-
-Download the dataset and place the required files inside:
-
-```text
-data/raw/
-```
-
-### 8.4. Run Preprocessing and Training
+### 8.2 Data and training
 
 ```bash
-python src/preprocess.py
-python src/train_baseline.py
+python src/preprocess.py                       # splits into data/processed/
+python src/train_baseline.py                   # baselines (seconds)
+python src/bpe_tokenizer.py                    # tokenizer for the scratch model
+python src/train_scratch.py                    # 4 runs on CPU (~1–2 h)
+python src/train_scratch.py --calibrate        # temperature scaling
+python src/threshold_analysis.py               # needs_review trade-off (validation)
 ```
 
-### 8.5. Start the Local API
+DistilBERT trains on Colab: open `notebooks/03_distilbert_colab.ipynb` (T4 GPU) and copy the selected models into `models/distilbert/`. Each `--evaluate-test` runs once only.
+
+### 8.3 Local API and demo
 
 ```bash
-uvicorn src.predict:app --reload
+python src/api.py                              # FastAPI: http://127.0.0.1:8000/docs
+streamlit run app/streamlit_app.py             # demo:    http://localhost:8501
 ```
 
-Once the server starts, the API will be available at:
+### 8.4 Docker
 
-```text
-http://localhost:8000
+```bash
+docker compose up --build
 ```
 
-The prediction endpoint can be tested using POST requests:
-
-```text
-http://localhost:8000/predict
-```
+API on http://localhost:8000/docs and demo on http://localhost:8501. The image holds the baseline only (no PyTorch); the model files are mounted from `models/baseline`, and only `API_URL` and `API_KEY` are passed in from `.env`.
 
 ## 9. AWS Deployment
 
-For the cloud deployment setup, the locally hosted inference service is replaced by AWS services.
+AWS keys go in `.env` only (never in git). Region `eu-north-1`; every resource is named `nha-5-168-*` and the IAM policies in `aws/iam/` allow only those.
 
-The deployment workflow consists of the following steps:
+```bash
+python aws/package_model.py        # reproducible model.tar.gz → s3://…/models/<version>/
+python aws/deploy_endpoint.py      # SageMaker Serverless endpoint + smoke test (= local predict())
+python aws/deploy_api.py           # Lambda + API Gateway + API key + usage plan + smoke test
+python aws/endpoint_logs.py        # read the endpoint's CloudWatch logs
+```
 
-1. Upload the trained model artifacts to an Amazon S3 bucket.
-2. Create a SageMaker Serverless Endpoint to host the model.
-3. Configure an AWS Lambda function to handle incoming prediction requests.
-4. Expose the Lambda function through Amazon API Gateway.
-5. Use Amazon CloudWatch to monitor logs and execution activity.
+The API URL and key are written to `.env` (`API_URL`, `API_KEY`). Smoke test on AWS: 403 without key, 400 for an empty body, 200 identical to `predict()` on the laptop. After the demo: `python aws/deploy_api.py --delete` and `python aws/deploy_endpoint.py --delete`.
 
-This setup separates model training from inference and allows the model to be accessed through an API.
+## 10. Documentation
 
-## 10. System Screenshots
-
-Screenshots and demo results will be added here once the application interface and testing workflow are ready.
-
-### 10.1. Classification Results
-
-This section will show an example of a document classification result, including the predicted document type and the top three department recommendations.
-
-### 10.2. Human Review
-
-This section will demonstrate how the system handles predictions with confidence scores below the selected threshold.
+- [`docs/SRS.md`](docs/SRS.md): requirements and every decision (DEC-1 to DEC-24)
+- [`reports/EDA_Report.md`](reports/EDA_Report.md) · [`reports/Baseline_Report.md`](reports/Baseline_Report.md) · [`reports/Final_Report.md`](reports/Final_Report.md)
 
 ## 11. Team Members
 
-This project was developed as part of the **Digital Egypt Pioneers Initiative (DEPI)**.
+This project was developed as part of the **Digital Egypt Pioneers Initiative (DEPI)**, AWS Machine Learning track.
 
 - **Ahmed Mahmoud Mostafa Abdelkarim**
 - **Abdelrahman Mohamed Ezz**
